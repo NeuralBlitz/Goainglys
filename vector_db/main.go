@@ -259,11 +259,17 @@ func (db *VectorDB) Count() int {
 	return len(db.vectors)
 }
 
-// Clear removes all vectors from the database
-func (db *VectorDB) Clear() {
+// Clear removes all vectors from an in-memory database.
+// Persistent databases require a WAL-backed transaction; until that
+// operation exists, refusing Clear is safer than a misleading reset.
+func (db *VectorDB) Clear() error {
+	if db.store != nil {
+		return fmt.Errorf("Clear requires durable WAL semantics for persistent databases")
+	}
 	db.vectors = make(map[string][]float64)
 	db.metadata = make(map[string]map[string]interface{})
 	db.index = NewHNSWIndex(db.dimension, db.metric)
+	return nil
 }
 
 // CalculateSimilarity computes similarity between two vectors
