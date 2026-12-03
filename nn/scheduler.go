@@ -98,6 +98,7 @@ func NewLRHistory() *LRHistory {
 }
 
 func (h *LRHistory) Record(step int, lr float64) {
+	if step < 0 || lr < 0 || math.IsNaN(lr) || math.IsInf(lr,0) { panic("invalid learning rate history entry") }
 	h.Steps = append(h.Steps, step)
 	h.LRs = append(h.LRs, lr)
 }
