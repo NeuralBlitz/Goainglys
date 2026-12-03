@@ -117,9 +117,9 @@ func (a *MarketplaceAPI) handleGetApp(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *MarketplaceAPI) handleRegisterApp(w http.ResponseWriter, r *http.Request) {
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
-		http.Error(w, "failed to read request body", http.StatusBadRequest)
+		writeBodyError(w, err)
 		return
 	}
 
@@ -134,16 +134,15 @@ func (a *MarketplaceAPI) handleRegisterApp(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	w.WriteHeader(http.StatusCreated)
-	sendJSON(w, app)
+	sendJSONStatus(w, http.StatusCreated, app)
 }
 
 func (a *MarketplaceAPI) handleUpdateApp(w http.ResponseWriter, r *http.Request) {
 	id := extractPathVar(r.URL.Path, "/api/apps/")
 
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
-		http.Error(w, "failed to read request body", http.StatusBadRequest)
+		writeBodyError(w, err)
 		return
 	}
 
@@ -191,9 +190,9 @@ func (a *MarketplaceAPI) handleGetReviews(w http.ResponseWriter, r *http.Request
 func (a *MarketplaceAPI) handleAddReview(w http.ResponseWriter, r *http.Request) {
 	id := extractPathVar(r.URL.Path, "/api/apps/")
 
-	body, err := io.ReadAll(r.Body)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err != nil {
-		http.Error(w, "failed to read request body", http.StatusBadRequest)
+		writeBodyError(w, err)
 		return
 	}
 
@@ -222,8 +221,7 @@ func (a *MarketplaceAPI) handleAddReview(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	w.WriteHeader(http.StatusCreated)
-	sendJSON(w, appReview)
+	sendJSONStatus(w, http.StatusCreated, appReview)
 }
 
 func (a *MarketplaceAPI) handleGetStats(w http.ResponseWriter, r *http.Request) {
@@ -239,15 +237,31 @@ func (a *MarketplaceAPI) handleHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func writeBodyError(w http.ResponseWriter, err error) {
+	if _, ok := err.(*http.MaxBytesError); ok {
+		http.Error(w, "request body too large", http.StatusRequestEntityTooLarge)
+		return
+	}
+	http.Error(w, "failed to read request body", http.StatusBadRequest)
+}
+
 func sendJSON(w http.ResponseWriter, data any) {
+	sendJSONStatus(w, http.StatusOK, data)
+}
+
+func sendJSONStatus(w http.ResponseWriter, status int, data any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Access-Control-Allow-Origin", "*")
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
 	w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
 
-	if err := json.NewEncoder(w).Encode(data); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
+	encoded, err := json.Marshal(data)
+	if err != nil {
+		http.Error(w, "failed to encode response", http.StatusInternalServerError)
+		return
 	}
+	w.WriteHeader(status)
+	_, _ = w.Write(append(encoded, '\n'))
 }
 
 func extractPathVar(path, prefix string) string {
@@ -268,7 +282,7 @@ type ErrorResponse struct {
 }
 
 func sendError(w http.ResponseWriter, code int, message string) {
-	sendJSON(w, ErrorResponse{
+	sendJSONStatus(w, code, ErrorResponse{
 		Error:   http.StatusText(code),
 		Code:    code,
 		Message: message,
