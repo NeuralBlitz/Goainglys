@@ -1,0 +1,41 @@
+name: Vector DB ownership and concurrency
+
+on:
+  push:
+    paths:
+      - "vector_db/**"
+      - "go.mod"
+      - ".github/workflows/vector-concurrency-ci.yml"
+  pull_request:
+    paths:
+      - "vector_db/**"
+      - "go.mod"
+      - ".github/workflows/vector-concurrency-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  vector-db-concurrency:
+    name: Go race tests and static analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify source formatting
+        run: |
+          output=$(gofmt -l vector_db/main.go vector_db/ownership.go vector_db/ownership_concurrency_test.go)
+          if [ -n "$output" ]; then
+            echo "Go files requiring formatting:"
+            echo "$output"
+            exit 1
+          fi
+      - name: Run vector database race tests
+        run: go test -race -count=1 ./vector_db
+      - name: Run static analyzer
+        run: go vet ./vector_db
