@@ -50,10 +50,10 @@ func LoadModel(filename string) (*SerializedModel, error) {
 }
 
 func ExportToRegistry(registryPath string, modelName string, weights map[string][]float32, params map[string]any, metrics map[string]float64) error {
-	_ = os.MkdirAll(registryPath, 0755)
+	if err := os.MkdirAll(registryPath, 0755); err != nil { return err }
 
 	modelDir := filepath.Join(registryPath, modelName)
-	_ = os.MkdirAll(modelDir, 0755)
+	if err := os.MkdirAll(modelDir, 0755); err != nil { return err }
 
 	modelFile := filepath.Join(modelDir, "weights.gob")
 	if err := SaveModel(modelFile, weights, params); err != nil {
