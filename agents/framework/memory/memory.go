@@ -163,11 +163,13 @@ func (m *VectorMemory) GetRecent(n int) []MemoryEntry {
 	if n <= 0 || n > len(m.entries) {
 		result := make([]MemoryEntry, len(m.entries))
 		copy(result, m.entries)
-		return result
+		for i := range result { result[i].Embedding = append([]float32(nil), result[i].Embedding...) }
+	return result
 	}
 
 	result := make([]MemoryEntry, n)
 	copy(result, m.entries[len(m.entries)-n:])
+	for i := range result { result[i].Embedding = append([]float32(nil), result[i].Embedding...) }
 	return result
 }
 
