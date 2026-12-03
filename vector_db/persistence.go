@@ -424,56 +424,116 @@ func writeEntryToWriter(w *bufio.Writer, op byte, seq uint64, id string, vector 
 }
 
 // SaveSnapshot writes a full snapshot of the database
+// SaveSnapshot writes a fully validated snapshot to a temporary file,
+// flushes and syncs it, and only then atomically publishes the final filename.
+// Callers must synchronize access to db.vectors and db.metadata while this
+// method runs; the current VectorDB Snapshot method provides that coordination
+// only when the DB-level locking upgrade has been merged.
 func (ps *PersistentStore) SaveSnapshot(db *VectorDB) (string, error) {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 
-	timestamp := time.Now().Unix()
-	snapFile := filepath.Join(ps.snapDir, fmt.Sprintf("snapshot_%d_%d.bin", timestamp, ps.seqNum))
-
-	f, err := os.Create(snapFile)
-	if err != nil {
-		return "", fmt.Errorf("create snapshot: %w", err)
+	if db.dimension <= 0 || db.dimension > maxWALVectorElements {
+		return "", fmt.Errorf("invalid snapshot dimension %d", db.dimension)
 	}
-	defer f.Close()
-
-	w := bufio.NewWriterSize(f, 256*1024)
-
-	// Header: magic + version + dimension + metric + seqNum + count
-	magic := []byte("VDBS")
-	w.Write(magic)
-	binary.Write(w, binary.LittleEndian, uint32(1)) // version
-	binary.Write(w, binary.LittleEndian, uint32(db.dimension))
-	binary.Write(w, binary.LittleEndian, uint32(db.metric))
-	binary.Write(w, binary.LittleEndian, ps.seqNum)
-	binary.Write(w, binary.LittleEndian, uint32(len(db.vectors)))
-
-	// Write each vector
+	if len(db.vectors) > (1 << 20) {
+		return "", fmt.Errorf("snapshot has too many records")
+	}
+	// Validate all input before creating any snapshot file. Account for
+	// the complete serialized size so a write cannot exceed the read limit.
+	estimatedBytes := int64(4 + 4 + 4 + 4 + 8 + 4)
 	for id, vec := range db.vectors {
-		idBytes := []byte(id)
-		binary.Write(w, binary.LittleEndian, uint32(len(idBytes)))
-		w.Write(idBytes)
-
-		for _, v := range vec {
-			binary.Write(w, binary.LittleEndian, v)
+		if len(id) == 0 || len(id) > maxWALIDBytes {
+			return "", fmt.Errorf("invalid snapshot ID length for %q", id)
 		}
-
+		if len(vec) != db.dimension {
+			return "", fmt.Errorf("snapshot vector %q dimension mismatch", id)
+		}
+		for _, value := range vec {
+			if math.IsNaN(value) || math.IsInf(value, 0) {
+				return "", fmt.Errorf("snapshot vector %q contains nonfinite values", id)
+			}
+		}
 		meta := db.metadata[id]
+		if err := validateWALMetadata(meta); err != nil {
+			return "", fmt.Errorf("snapshot metadata for %q: %w", id, err)
+		}
 		metaBytes := serializeMetadata(meta)
-		binary.Write(w, binary.LittleEndian, uint32(len(metaBytes)))
-		if len(metaBytes) > 0 {
-			w.Write(metaBytes)
+		estimatedBytes += int64(4 + len(id) + 8*len(vec) + 4 + len(metaBytes))
+		if estimatedBytes > maxSnapshotFileBytes {
+			return "", fmt.Errorf("snapshot exceeds maximum size of %d bytes", maxSnapshotFileBytes)
 		}
 	}
 
-	if err := w.Flush(); err != nil {
-		return "", err
+	snapshotPath := filepath.Join(ps.snapDir, fmt.Sprintf("snapshot_%d_%d.bin", time.Now().Unix(), ps.seqNum))
+	tmp, err := os.CreateTemp(ps.snapDir, ".snapshot-*.tmp")
+	if err != nil {
+		return "", fmt.Errorf("create temporary snapshot: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
+	w := bufio.NewWriterSize(tmp, 256*1024)
+	write := func(value interface{}) error {
+		return binary.Write(w, binary.LittleEndian, value)
 	}
 
-	return snapFile, nil
+	if _, err := w.WriteString("VDBS"); err != nil {
+		return "", fmt.Errorf("write snapshot magic: %w", err)
+	}
+	for _, value := range []uint32{1, uint32(db.dimension), uint32(db.metric)} {
+		if err := write(value); err != nil {
+			return "", fmt.Errorf("write snapshot header: %w", err)
+		}
+	}
+	if err := write(ps.seqNum); err != nil {
+		return "", fmt.Errorf("write snapshot sequence: %w", err)
+	}
+	if err := write(uint32(len(db.vectors))); err != nil {
+		return "", fmt.Errorf("write snapshot count: %w", err)
+	}
+	for id, vec := range db.vectors {
+		if err := write(uint32(len(id))); err != nil {
+			return "", fmt.Errorf("write snapshot ID length: %w", err)
+		}
+		if _, err := w.WriteString(id); err != nil {
+			return "", fmt.Errorf("write snapshot ID: %w", err)
+		}
+		for _, value := range vec {
+			if err := write(value); err != nil {
+				return "", fmt.Errorf("write snapshot vector: %w", err)
+			}
+		}
+		metaBytes := serializeMetadata(db.metadata[id])
+		if err := write(uint32(len(metaBytes))); err != nil {
+			return "", fmt.Errorf("write snapshot metadata length: %w", err)
+		}
+		if _, err := w.Write(metaBytes); err != nil {
+			return "", fmt.Errorf("write snapshot metadata: %w", err)
+		}
+	}
+	if err := w.Flush(); err != nil {
+		return "", fmt.Errorf("flush snapshot: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		return "", fmt.Errorf("sync snapshot: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return "", fmt.Errorf("close snapshot: %w", err)
+	}
+	if err := os.Rename(tmp.Name(), snapshotPath); err != nil {
+		return "", fmt.Errorf("publish snapshot: %w", err)
+	}
+	dir, err := os.Open(ps.snapDir)
+	if err != nil {
+		return "", fmt.Errorf("open snapshot directory for sync: %w", err)
+	}
+	defer dir.Close()
+	if err := dir.Sync(); err != nil {
+		return "", fmt.Errorf("sync snapshot directory: %w", err)
+	}
+	return snapshotPath, nil
 }
 
-// LoadSnapshot loads a snapshot file and populates the VectorDB
 // maxSnapshotFileBytes limits the aggregate snapshot file size, while the
 // WAL field limits bound per-record allocations. Existing larger snapshots
 // require an explicitly reviewed migration before they can be recovered.
