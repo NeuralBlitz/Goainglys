@@ -39,7 +39,7 @@ func NewScheduler(opt Optimizer, schedulerType SchedulerType, warmupSteps, total
 }
 
 func (s *Scheduler) Step() {
-	s.currentStep++
+	if s.currentStep < s.totalSteps { s.currentStep++ }
 	lr := s.GetLR()
 	s.opt.SetLearningRate(lr)
 }
