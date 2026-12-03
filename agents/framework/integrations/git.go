@@ -275,7 +275,7 @@ func (t *GitTool) diff(args map[string]any) (*core.ToolResult, error) {
 			output += "\n\n" + details
 		}
 	} else if path != "" {
-		output, err = t.runGit("diff", path)
+		output, err = t.runGit("diff", "--", path)
 	} else {
 		output, err = t.runGit("diff", "--stat")
 		if err == nil {
