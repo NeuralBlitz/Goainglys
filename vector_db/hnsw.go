@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math/rand"
 	"sort"
 	"sync"
@@ -80,6 +81,10 @@ func (index *HNSWIndex) Add(id string, vector []float64) {
 	index.lock.Lock()
 	defer index.lock.Unlock()
 
+	// An existing ID must be removed before replacing its graph node.
+	// Keeping both nodes would leave stale neighbors with the same ID.
+	index.DeleteNoLock(id)
+
 	// Determine level
 	level := index.randomLevel()
 
@@ -87,6 +92,7 @@ func (index *HNSWIndex) Add(id string, vector []float64) {
 
 	if index.enterNode == nil {
 		index.enterNode = node
+		index.nodes[id] = node
 		return
 	}
 
@@ -207,6 +213,16 @@ func (index *HNSWIndex) Search(query []float64, k int, metric SimilarityMetric) 
 	index.lock.RLock()
 	defer index.lock.RUnlock()
 
+	if len(query) != index.dimension {
+		return nil, fmt.Errorf("query dimension mismatch: expected %d, got %d", index.dimension, len(query))
+	}
+	if k < 0 {
+		return nil, fmt.Errorf("k must be nonnegative")
+	}
+	if k == 0 {
+		return []VectorItem{}, nil
+	}
+
 	if index.enterNode == nil {
 		return []VectorItem{}, nil
 	}
@@ -267,7 +283,9 @@ func (index *HNSWIndex) Search(query []float64, k int, metric SimilarityMetric) 
 
 // Update updates a vector in the index
 func (index *HNSWIndex) Update(id string, vector []float64) {
-	// Remove and re-add (simplified) - assumes caller holds lock
+	index.lock.Lock()
+	defer index.lock.Unlock()
+
 	index.DeleteNoLock(id)
 	index.AddNoLock(id, vector)
 }
@@ -279,6 +297,7 @@ func (index *HNSWIndex) AddNoLock(id string, vector []float64) {
 
 	if index.enterNode == nil {
 		index.enterNode = node
+		index.nodes[id] = node
 		return
 	}
 
@@ -301,27 +320,45 @@ func (index *HNSWIndex) AddNoLock(id string, vector []float64) {
 	index.nodes[id] = node
 }
 
-// DeleteNoLock removes a vector without locking (caller must hold lock)
+// DeleteNoLock removes a vector and its incoming graph edges without locking.
+// Callers must hold index.lock for writing.
 func (index *HNSWIndex) DeleteNoLock(id string) {
 	node, ok := index.nodes[id]
 	if !ok {
 		return
 	}
 
-	// Remove from neighbors
-	for _, neighbors := range node.Neighbors {
-		for _, neighbor := range neighbors {
-			for i, n := range neighbor.Neighbors[node.Level] {
-				if n.ID == id {
-					neighbor.Neighbors[node.Level] = append(neighbor.Neighbors[node.Level][:i], neighbor.Neighbors[node.Level][i+1:]...)
-					break
+	// Remove incoming edges across all layers. A deleted node may appear in
+	// another node's adjacency even if that other node is not a direct
+	// neighbor in the deleted node's own adjacency.
+	for otherID, other := range index.nodes {
+		if otherID == id {
+			continue
+		}
+		for layer, neighbors := range other.Neighbors {
+			kept := neighbors[:0]
+			for _, neighbor := range neighbors {
+				if neighbor != node && neighbor.ID != id {
+					kept = append(kept, neighbor)
 				}
+			}
+			if len(kept) == 0 {
+				delete(other.Neighbors, layer)
+			} else {
+				other.Neighbors[layer] = kept
 			}
 		}
 	}
 
 	index.pool.Remove(id)
 	delete(index.nodes, id)
+	if index.enterNode == node {
+		index.enterNode = nil
+		for _, remaining := range index.nodes {
+			index.enterNode = remaining
+			break
+		}
+	}
 }
 
 // Delete removes a vector from the index
