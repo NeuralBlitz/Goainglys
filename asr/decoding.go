@@ -223,8 +223,25 @@ func NewStreamingASR(decoder *BeamSearchDecoder) *StreamingASR {
 	}
 }
 
+const maxStreamingSamples = 16000 * 2 // 2 seconds at 16 kHz
+
 func (s *StreamingASR) ProcessChunk(audioChunk []float64) ([]int, bool) {
-	s.Buffer = append(s.Buffer, audioChunk...)
+	if s.Decoder == nil || s.Decoder.VocabSize <= 0 {
+		return nil, false
+	}
+	if s.Config == nil {
+		s.Config = NewStreamingConfig()
+	}
+	if len(audioChunk) >= maxStreamingSamples {
+		s.Buffer = append(s.Buffer[:0], audioChunk[len(audioChunk)-maxStreamingSamples:]...)
+	} else {
+		overflow := len(s.Buffer) + len(audioChunk) - maxStreamingSamples
+		if overflow > 0 {
+			copy(s.Buffer, s.Buffer[overflow:])
+			s.Buffer = s.Buffer[:len(s.Buffer)-overflow]
+		}
+		s.Buffer = append(s.Buffer, audioChunk...)
+	}
 
 	if len(s.Buffer) < 400 {
 		return nil, false
@@ -237,8 +254,12 @@ func (s *StreamingASR) ProcessChunk(audioChunk []float64) ([]int, bool) {
 		s.Context = append(s.Context, features)
 	}
 
-	if len(s.Context) > s.Config.ContextSize {
-		s.Context = s.Context[len(s.Context)-s.Config.ContextSize:]
+	contextLimit := s.Config.ContextSize
+	if contextLimit < 1 {
+		contextLimit = 1
+	}
+	if len(s.Context) > contextLimit {
+		s.Context = s.Context[len(s.Context)-contextLimit:]
 	}
 
 	probs := make([][]float64, len(s.Context))
