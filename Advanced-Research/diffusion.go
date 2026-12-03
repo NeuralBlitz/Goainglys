@@ -356,6 +356,7 @@ func silu(x float64) float64 {
 // t: timestep (scalar, applied to all in batch)
 // Returns: noisy data, original noise
 func (d *Diffusion) ForwardDiffusion(x0 [][]float64, t int) ([][]float64, [][]float64) {
+	if len(x0) == 0 { return [][]float64{}, [][]float64{} }
 	batchSize := len(x0)
 	dim := len(x0[0])
 
