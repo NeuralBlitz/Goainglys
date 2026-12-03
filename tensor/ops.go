@@ -147,43 +147,47 @@ func BackwardMul(a, b, grad *Tensor) (*Tensor, *Tensor) {
 
 // BackwardSoftmax computes gradients for softmax
 func BackwardSoftmax(x, grad *Tensor, axis int) *Tensor {
-	// For softmax, the gradient is more complex
-	// grad_i = sum_j (grad_j * y_j * (delta_ij - y_j))
-	// where y is the softmax output
-	result := New(x.Shape...)
-
-	// First compute softmax output
-	y := Softmax(x, axis)
-
-	// For each position, compute the gradient
-	dims := len(x.Shape)
-	if axis < 0 {
-		axis = dims + axis
+	if len(x.Shape) != len(grad.Shape) {
+		panic("softmax gradient rank mismatch")
 	}
-
-	// For simplicity, handle 2D case with axis=-1
-	if dims == 2 && axis == 1 {
-		for i := 0; i < x.Shape[0]; i++ {
-			// Compute sum of grad * y for this row
-			sum := 0.0
-			for j := 0; j < x.Shape[1]; j++ {
-				idx := i*x.Shape[1] + j
-				sum += grad.Data[idx] * y.Data[idx]
+	for i := range x.Shape {
+		if x.Shape[i] != grad.Shape[i] {
+			panic("softmax gradient shape mismatch")
+		}
+	}
+	if axis < 0 {
+		axis += len(x.Shape)
+	}
+	if axis < 0 || axis >= len(x.Shape) {
+		panic("invalid axis for softmax backward")
+	}
+	y := Softmax(x, axis)
+	result := New(x.Shape...)
+	width := x.Shape[axis]
+	inner, outer := 1, 1
+	for _, dim := range x.Shape[axis+1:] {
+		inner *= dim
+	}
+	for _, dim := range x.Shape[:axis] {
+		outer *= dim
+	}
+	for o := 0; o < outer; o++ {
+		for i := 0; i < inner; i++ {
+			base := o*width*inner + i
+			dot := 0.0
+			for j := 0; j < width; j++ {
+				idx := base+j*inner
+				dot += grad.Data[idx]*y.Data[idx]
 			}
-			// Compute gradient for each element
-			for j := 0; j < x.Shape[1]; j++ {
-				idx := i*x.Shape[1] + j
-				result.Data[idx] = y.Data[idx] * (grad.Data[idx] - sum)
+			for j := 0; j < width; j++ {
+				idx := base+j*inner
+				result.Data[idx] = y.Data[idx]*(grad.Data[idx]-dot)
 			}
 		}
-	} else {
-		// Fallback: just pass through (shouldn't happen in our case)
-		copy(result.Data, grad.Data)
 	}
-
+	result.ReqGrad = x.ReqGrad
 	return result
 }
-
 // BackwardLayerNorm computes gradients for layer normalization
 // BackwardLayerNorm computes gradients of affine layer normalization along the
 // final tensor dimension: y = gamma * (x - mean) / sqrt(variance + eps) + beta.
