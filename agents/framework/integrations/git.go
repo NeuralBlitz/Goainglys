@@ -599,11 +599,13 @@ func (t *GitHubTool) search(args map[string]any) (*core.ToolResult, error) {
 func GetGitUserInfo(repoPath string) (string, string, error) {
 	cmd := exec.Command("git", "config", "user.name")
 	cmd.Dir = repoPath
-	name, _ := cmd.Output()
+	name, err := cmd.Output()
+	if err != nil { return "", "", err }
 
 	cmd = exec.Command("git", "config", "user.email")
 	cmd.Dir = repoPath
-	email, _ := cmd.Output()
+	email, err := cmd.Output()
+	if err != nil { return "", "", err }
 
 	return strings.TrimSpace(string(name)), strings.TrimSpace(string(email)), nil
 }
