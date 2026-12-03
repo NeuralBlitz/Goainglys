@@ -301,6 +301,7 @@ func Softmax(x *Tensor, axis int) *Tensor {
 	}
 	return result
 }
+
 // LayerNorm normalizes each vector along the final tensor dimension without
 // learned affine parameters. It supports tensors of any positive rank.
 func LayerNorm(x *Tensor, eps float64) *Tensor {
