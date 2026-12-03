@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"sync"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -12,6 +13,9 @@ import (
 
 // VectorDB represents the main vector database
 type VectorDB struct {
+	// Lock order: db.mu -> PersistentStore.mu -> HNSWIndex.lock.
+	// Callbacks supplied by users must execute outside db.mu.
+	mu        sync.RWMutex
 	vectors   map[string][]float64
 	metadata  map[string]map[string]interface{}
 	metric    SimilarityMetric
@@ -60,16 +64,22 @@ func NewPersistentVectorDB(dimension int, metric SimilarityMetric, dataDir strin
 	return db, nil
 }
 
-// Close flushes and closes persistence resources
+// Close flushes and closes persistence resources.
+// Callers must not operate on the DB after closing it.
 func (db *VectorDB) Close() error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
 	if db.store != nil {
 		return db.store.CloseWAL()
 	}
 	return nil
 }
 
-// Snapshot creates a point-in-time snapshot and compacts the WAL
+// Snapshot takes the DB write lock for the snapshot and WAL compaction.
+// This prevents inserts from being interleaved between snapshot and replay.
 func (db *VectorDB) Snapshot() (string, error) {
+	db.mu.Lock()
+	defer db.mu.Unlock()
 	if db.store == nil {
 		return "", fmt.Errorf("persistence not enabled")
 	}
@@ -83,27 +93,33 @@ func (db *VectorDB) Snapshot() (string, error) {
 	return path, nil
 }
 
-// Insert adds a vector to the database.
+// Insert owns caller-provided memory and publishes changes after WAL append.
+// Do not mutate input vectors or metadata concurrently with this call.
 func (db *VectorDB) Insert(id string, vector []float64, metadata map[string]interface{}) error {
-	if len(vector) != db.dimension {
-		return fmt.Errorf("vector dimension mismatch: expected %d, got %d", db.dimension, len(vector))
+	ownedVector, err := cloneVector(vector, db.dimension)
+	if err != nil {
+		return err
+	}
+	ownedMeta, err := cloneMetadata(metadata)
+	if err != nil {
+		return err
 	}
 
-	// Persist before publishing the mutation in memory. If WAL append fails,
-	// callers must not observe a successful in-memory write.
+	db.mu.Lock()
+	defer db.mu.Unlock()
+
 	if db.store != nil {
-		if err := db.store.WALAppendInsert(id, vector, metadata); err != nil {
+		if err := db.store.WALAppendInsert(id, ownedVector, ownedMeta); err != nil {
 			return fmt.Errorf("WAL append: %w", err)
 		}
 	}
-
-	db.vectors[id] = vector
-	if metadata != nil {
-		db.metadata[id] = metadata
-	} else {
+	db.vectors[id] = ownedVector
+	if ownedMeta == nil {
 		delete(db.metadata, id)
+	} else {
+		db.metadata[id] = ownedMeta
 	}
-	db.index.Add(id, vector)
+	db.index.Add(id, ownedVector)
 	return nil
 }
 
@@ -124,32 +140,31 @@ func (db *VectorDB) BulkInsert(items []VectorItem) error {
 	return nil
 }
 
-// Search finds k nearest neighbors to query vector
+// Search returns independent copies of vectors and metadata.
 func (db *VectorDB) Search(query []float64, k int) ([]VectorItem, error) {
 	if len(query) != db.dimension {
 		return nil, fmt.Errorf("query vector dimension mismatch")
 	}
+	db.mu.RLock()
+	defer db.mu.RUnlock()
 
 	results, err := db.index.Search(query, k, db.metric)
 	if err != nil {
 		return nil, err
 	}
-
-	// Add metadata to results
-	for i := range results {
-		if meta, ok := db.metadata[results[i].ID]; ok {
-			results[i].Metadata = meta
+	owned := make([]VectorItem, len(results))
+	for i, result := range results {
+		item, err := cloneItem(result, db.metadata[result.ID])
+		if err != nil {
+			return nil, err
 		}
+		owned[i] = item
 	}
-
-	return results, nil
+	return owned, nil
 }
 
-// SearchWithFilter returns the closest k vectors satisfying filter.
-// Filtering after an approximate top-k search can omit valid matches whenever
-// the predicate is selective. This method deliberately performs an exact,
-// O(number of vectors * dimension) scan for correct filtered top-k semantics.
-// A nil filter matches all vectors, including vectors without metadata.
+// SearchWithFilter scans a snapshot of all stored vectors for exact filtered
+// top-k results. User predicates run outside locks so they may query the DB.
 func (db *VectorDB) SearchWithFilter(query []float64, k int, filter func(map[string]interface{}) bool) ([]VectorItem, error) {
 	if len(query) != db.dimension {
 		return nil, fmt.Errorf("query vector dimension mismatch")
@@ -165,25 +180,39 @@ func (db *VectorDB) SearchWithFilter(query []float64, k int, filter func(map[str
 			return nil, fmt.Errorf("query vector must contain finite values")
 		}
 	}
+	// Copy while holding the DB read lock, then release it before invoking
+	// user code or sorting. DB-wide isolation is a snapshot, not a live cursor.
+	db.mu.RLock()
+	snapshot := make([]VectorItem, 0, len(db.vectors))
+	for id, vector := range db.vectors {
+		item, err := cloneItem(VectorItem{ID: id, Vector: vector}, db.metadata[id])
+		if err != nil {
+			db.mu.RUnlock()
+			return nil, err
+		}
+		snapshot = append(snapshot, item)
+	}
+	db.mu.RUnlock()
 
 	matches := make([]VectorItem, 0)
-	for id, vector := range db.vectors {
-		metadata := db.metadata[id]
-		if filter != nil && !filter(metadata) {
-			continue
+	for _, item := range snapshot {
+		// The predicate receives its own copy so it cannot mutate the
+		// metadata returned to the caller.
+		if filter != nil {
+			filterMeta, err := cloneMetadata(item.Metadata)
+			if err != nil {
+				return nil, err
+			}
+			if !filter(filterMeta) {
+				continue
+			}
 		}
-		score := CalculateSimilarity(query, vector, db.metric)
-		if math.IsNaN(score) || math.IsInf(score, 0) {
-			return nil, fmt.Errorf("nonfinite similarity for vector %q", id)
+		item.Score = CalculateSimilarity(query, item.Vector, db.metric)
+		if math.IsNaN(item.Score) || math.IsInf(item.Score, 0) {
+			return nil, fmt.Errorf("nonfinite similarity for vector %q", item.ID)
 		}
-		matches = append(matches, VectorItem{
-			ID:       id,
-			Vector:   vector,
-			Metadata: metadata,
-			Score:    score,
-		})
+		matches = append(matches, item)
 	}
-
 	sort.Slice(matches, func(i, j int) bool {
 		if matches[i].Score == matches[j].Score {
 			return matches[i].ID < matches[j].ID
@@ -199,68 +228,83 @@ func (db *VectorDB) SearchWithFilter(query []float64, k int, filter func(map[str
 	return matches, nil
 }
 
-// Get retrieves a vector by ID
+// Get returns independent copies of a vector and its nested metadata.
 func (db *VectorDB) Get(id string) ([]float64, map[string]interface{}, error) {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
 	vector, ok := db.vectors[id]
 	if !ok {
 		return nil, nil, fmt.Errorf("vector not found: %s", id)
 	}
-
-	metadata := db.metadata[id]
-	return vector, metadata, nil
+	metadata, err := cloneMetadata(db.metadata[id])
+	if err != nil {
+		return nil, nil, err
+	}
+	return append([]float64(nil), vector...), metadata, nil
 }
 
-// Update updates a vector's value and/or metadata.
+// Update replaces a vector and metadata after the WAL append succeeds.
 func (db *VectorDB) Update(id string, vector []float64, metadata map[string]interface{}) error {
-	if len(vector) != db.dimension {
-		return fmt.Errorf("vector dimension mismatch")
+	ownedVector, err := cloneVector(vector, db.dimension)
+	if err != nil {
+		return err
 	}
+	ownedMeta, err := cloneMetadata(metadata)
+	if err != nil {
+		return err
+	}
+
+	db.mu.Lock()
+	defer db.mu.Unlock()
 	if _, ok := db.vectors[id]; !ok {
 		return fmt.Errorf("vector not found: %s", id)
 	}
-
 	if db.store != nil {
-		if err := db.store.WALAppendUpdate(id, vector, metadata); err != nil {
+		if err := db.store.WALAppendUpdate(id, ownedVector, ownedMeta); err != nil {
 			return fmt.Errorf("WAL append: %w", err)
 		}
 	}
-
-	db.vectors[id] = vector
-	if metadata != nil {
-		db.metadata[id] = metadata
-	} else {
+	db.vectors[id] = ownedVector
+	if ownedMeta == nil {
 		delete(db.metadata, id)
+	} else {
+		db.metadata[id] = ownedMeta
 	}
 	db.index.Delete(id)
-	db.index.Add(id, vector)
+	db.index.Add(id, ownedVector)
 	return nil
 }
 
-// Delete removes a vector from the database.
+// Delete removes a vector after appending its deletion to the WAL.
 func (db *VectorDB) Delete(id string) error {
+	db.mu.Lock()
+	defer db.mu.Unlock()
 	if _, ok := db.vectors[id]; !ok {
 		return fmt.Errorf("vector not found: %s", id)
 	}
-
 	if db.store != nil {
 		if err := db.store.WALAppendDelete(id); err != nil {
 			return fmt.Errorf("WAL append: %w", err)
 		}
 	}
-
 	delete(db.vectors, id)
 	delete(db.metadata, id)
 	db.index.Delete(id)
 	return nil
 }
 
-// Count returns the number of vectors in the database
+// Count returns the number of vectors currently indexed in memory.
 func (db *VectorDB) Count() int {
+	db.mu.RLock()
+	defer db.mu.RUnlock()
 	return len(db.vectors)
 }
 
-// Clear removes all vectors from the database
+// Clear resets the in-memory database. For persistent stores it is not a
+// durable deletion operation; callers should not rely on it across restarts.
 func (db *VectorDB) Clear() {
+	db.mu.Lock()
+	defer db.mu.Unlock()
 	db.vectors = make(map[string][]float64)
 	db.metadata = make(map[string]map[string]interface{})
 	db.index = NewHNSWIndex(db.dimension, db.metric)
