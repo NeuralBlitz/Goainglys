@@ -24,7 +24,7 @@ type Scheduler struct {
 }
 
 func NewScheduler(opt Optimizer, schedulerType SchedulerType, warmupSteps, totalSteps int, baseLR float64) *Scheduler {
-	if opt == nil || totalSteps <= 0 || warmupSteps < 0 || warmupSteps > totalSteps || baseLR < 0 || math.IsNaN(baseLR) || math.IsInf(baseLR, 0) {
+	if schedulerType < SchedulerLinear || schedulerType > SchedulerWarmupCosine || opt == nil || totalSteps <= 0 || warmupSteps < 0 || warmupSteps > totalSteps || baseLR < 0 || math.IsNaN(baseLR) || math.IsInf(baseLR, 0) {
 		panic("invalid scheduler configuration")
 	}
 	return &Scheduler{
