@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -409,16 +410,10 @@ func (t *GitHubTool) doRequest(method, url string, body *strings.Reader) ([]byte
 	}
 	defer resp.Body.Close()
 
-	data := make([]byte, 0, 1024)
-	buf := make([]byte, 1024)
-	for {
-		n, _ := resp.Body.Read(buf)
-		if n == 0 {
-			break
-		}
-		data = append(data, buf[:n]...)
-	}
-
+	const maxBody = 8 << 20
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	if err != nil { return nil, err }
+	if len(data) > maxBody { return nil, fmt.Errorf("GitHub response exceeds limit") }
 	return data, nil
 }
 
