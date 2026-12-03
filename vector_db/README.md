@@ -131,3 +131,13 @@ The existing WAL reader and writer share an explicit set of defensive size limit
 Unknown WAL opcodes, oversized length fields, nonfinite vector elements, and truncated or malformed metadata frames are rejected with errors rather than decoded permissively.
 
 **Durability limitation:** These checks do **not** make WAL records atomic, checksummed, or fsync-persistent. The store still uses the original binary format and flush behavior. A torn or partially written record may prevent recovery, and snapshot correctness requires separate validation. Track the full durability design under [Issue #7](https://github.com/NeuralBlitz/Goainglys/issues/7).
+
+## Snapshot publication and recovery validation
+
+The snapshot writer now validates record fields and serialized lengths **before creating a file**. It writes to a hidden temporary file in the snapshot directory, checks every binary write, flushes and syncs the file, closes it, atomically renames it into its final filename, and syncs the containing directory. Files ending in `.tmp` are not considered committed snapshots.
+
+The snapshot reader fully validates the magic and version, dimension, similarity metric, sequence number, record count, vector values and ID lengths, metadata framing, duplicate IDs, and unexpected trailing data before replacing the live in-memory state. On parsing failure, the previous in-memory records and stored sequence remain unchanged. Recovery rejects disagreements between the sequence number in the snapshot filename and header.
+
+**Compatibility and security limits:** Version 1 snapshots are accepted up to 512 MiB. Individual vector IDs, vector dimensions, and metadata sizes use the WAL limits listed above. Larger preexisting snapshots require an explicitly reviewed migration or higher approved limits; arbitrary files are never allocated according to unchecked length fields.
+
+**Remaining risks:** Snapshot version 1 has no per-file checksum or authenticated framing, so structural validation does not detect every possible bit flip. WAL appends and WAL compaction still require a complete crash-durability protocol and fault-injection verification (Issue #7). Until the database-wide locking changes are integrated (Issue #11), concurrent direct snapshot operations and CRUD are not guaranteed race-free.
