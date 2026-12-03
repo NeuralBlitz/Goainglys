@@ -172,27 +172,31 @@ func CTCGreedyDecode(probs [][]float64, blank int) []int {
 	result := make([]int, 0)
 	prevToken := -1
 
-	for t := 0; t < len(probs); t++ {
+	for _, frame := range probs {
 		maxProb := 0.0
-		maxIdx := 0
-
-		for i, p := range probs[t] {
+		maxIdx := -1
+		for i, p := range frame {
+			if math.IsNaN(p) || math.IsInf(p, 0) || p <= 0 {
+				continue
+			}
 			if p > maxProb {
 				maxProb = p
 				maxIdx = i
 			}
 		}
-
+		// An empty or invalid frame is treated as a blank separator,
+		// not as an invented token with index zero.
+		if maxIdx < 0 {
+			prevToken = -1
+			continue
+		}
 		if maxIdx != blank && maxIdx != prevToken {
 			result = append(result, maxIdx)
 		}
-
 		prevToken = maxIdx
 	}
-
 	return result
 }
-
 type StreamingConfig struct {
 	ContextSize      int
 	MinConfidence    float64
