@@ -116,3 +116,18 @@ The database uses a Hierarchical Navigable Small World (HNSW) graph for approxim
 ## License
 
 MIT
+
+## WAL record validation and recovery limits
+
+The existing WAL reader and writer share an explicit set of defensive size limits:
+
+| Field | Maximum |
+| --- | --- |
+| Vector ID | 1 MiB of UTF-8 bytes |
+| Vector dimension | 1,048,576 float64 elements (8 MiB payload) |
+| Serialized metadata | 16 MiB per record |
+| Individual metadata key or value | 65,535 bytes (16-bit encoding) |
+
+Unknown WAL opcodes, oversized length fields, nonfinite vector elements, and truncated or malformed metadata frames are rejected with errors rather than decoded permissively.
+
+**Durability limitation:** These checks do **not** make WAL records atomic, checksummed, or fsync-persistent. The store still uses the original binary format and flush behavior. A torn or partially written record may prevent recovery, and snapshot correctness requires separate validation. Track the full durability design under [Issue #7](https://github.com/NeuralBlitz/Goainglys/issues/7).
