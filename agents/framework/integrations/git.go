@@ -227,6 +227,7 @@ func (t *GitTool) status() (*core.ToolResult, error) {
 func (t *GitTool) log(args map[string]any) (*core.ToolResult, error) {
 	n := 10
 	if limit, ok := args["limit"].(float64); ok {
+		if limit < 1 || limit > 1000 || limit != float64(int(limit)) { return &core.ToolResult{Content:"Invalid log limit",Success:false},nil }
 		n = int(limit)
 	}
 
