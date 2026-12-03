@@ -336,10 +336,19 @@ func LayerNorm(x *Tensor, eps float64) *Tensor {
 }
 
 func Dropout(x *Tensor, p float64, train bool) *Tensor {
+	if math.IsNaN(p) || math.IsInf(p, 0) || p < 0 || p > 1 {
+		panic("dropout probability must be in [0,1]")
+	}
 	if !train || p == 0 {
 		return x.Clone()
 	}
 	result := x.Clone()
+	if p == 1 {
+		for i := range result.Data {
+			result.Data[i] = 0
+		}
+		return result
+	}
 	mask := New(x.Shape...)
 	for i := 0; i < x.Size(); i++ {
 		if rand.Float64() > p {
