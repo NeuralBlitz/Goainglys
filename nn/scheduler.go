@@ -130,6 +130,7 @@ func (w *WarmupScheduler) Step() {
 }
 
 func (w *WarmupScheduler) GetLR() float64 {
+	if w.currentStep == 0 { return 0 }
 	step := float64(w.currentStep)
 	return math.Pow(w.dModel, -0.5) * math.Min(
 		math.Pow(step, -0.5),
