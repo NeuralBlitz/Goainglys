@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -567,7 +568,7 @@ func (t *GitHubTool) search(args map[string]any) (*core.ToolResult, error) {
 		return &core.ToolResult{Content: "Query is required", Success: false}, nil
 	}
 
-	url := fmt.Sprintf("https://api.github.com/search/repositories?q=%s&per_page=5", query)
+	url := fmt.Sprintf("https://api.github.com/search/repositories?q=%s&per_page=5", url.QueryEscape(query))
 	data, err := t.doRequest("GET", url, nil)
 	if err != nil {
 		return &core.ToolResult{Content: fmt.Sprintf("Search failed: %v", err), Success: false}, nil
