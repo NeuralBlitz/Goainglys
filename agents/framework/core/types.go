@@ -163,9 +163,12 @@ func (b *BaseAgent) Init(tools []Tool) {
 }
 
 func (b *BaseAgent) Reset() {
+	previous := b.Ctx
 	b.Ctx = NewContext(b.Config)
-	for name, tool := range b.Ctx.Tools {
-		b.Ctx.Tools[name] = tool
+	if previous != nil {
+		for name, tool := range previous.Tools {
+			b.Ctx.Tools[name] = tool
+		}
 	}
 }
 
