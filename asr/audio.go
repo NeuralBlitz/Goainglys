@@ -102,34 +102,38 @@ func (a *Audio) SaveWAV(filename string) error {
 	defer f.Close()
 
 	// Write RIFF header
-	f.Write([]byte("RIFF"))
+
+	if _, err := f.Write([]byte("RIFF")); err != nil { return err }
 	fileSize := 36 + len(a.Samples)*2
-	binary.Write(f, binary.LittleEndian, int32(fileSize))
-	f.Write([]byte("WAVE"))
+	if err := binary.Write(f, binary.LittleEndian, int32(fileSize)); err != nil { return err }
+
+	if _, err := f.Write([]byte("WAVE")); err != nil { return err }
 
 	// Write fmt chunk
-	f.Write([]byte("fmt "))
-	binary.Write(f, binary.LittleEndian, int32(16)) // fmt chunk size
-	binary.Write(f, binary.LittleEndian, int16(1))  // PCM format
-	binary.Write(f, binary.LittleEndian, int16(a.Channels))
-	binary.Write(f, binary.LittleEndian, int32(a.SampleRate))
+
+	if _, err := f.Write([]byte("fmt ")); err != nil { return err }
+	if err := binary.Write(f, binary.LittleEndian, int32(16)); err != nil { return err } // fmt chunk size
+	if err := binary.Write(f, binary.LittleEndian, int16(1)); err != nil { return err }  // PCM format
+	if err := binary.Write(f, binary.LittleEndian, int16(a.Channels)); err != nil { return err }
+	if err := binary.Write(f, binary.LittleEndian, int32(a.SampleRate)); err != nil { return err }
 	byteRate := a.SampleRate * a.Channels * 2
-	binary.Write(f, binary.LittleEndian, int32(byteRate))
+	if err := binary.Write(f, binary.LittleEndian, int32(byteRate)); err != nil { return err }
 	blockAlign := int16(a.Channels * 2)
-	binary.Write(f, binary.LittleEndian, blockAlign)
-	binary.Write(f, binary.LittleEndian, int16(16)) // 16-bit
+	if err := binary.Write(f, binary.LittleEndian, blockAlign); err != nil { return err }
+	if err := binary.Write(f, binary.LittleEndian, int16(16)); err != nil { return err } // 16-bit
 
 	// Write data chunk
-	f.Write([]byte("data"))
-	binary.Write(f, binary.LittleEndian, int32(len(a.Samples)*2))
+
+	if _, err := f.Write([]byte("data")); err != nil { return err }
+	if err := binary.Write(f, binary.LittleEndian, int32(len(a.Samples)*2)); err != nil { return err }
 
 	// Write samples
 	for _, sample := range a.Samples {
 		sampleInt := int16(math.Max(-1, math.Min(1, sample)) * 32767)
-		binary.Write(f, binary.LittleEndian, sampleInt)
+		if err := binary.Write(f, binary.LittleEndian, sampleInt); err != nil { return err }
 	}
 
-	return nil
+	return f.Close()
 }
 
 // Resample resamples the audio to a new sample rate
