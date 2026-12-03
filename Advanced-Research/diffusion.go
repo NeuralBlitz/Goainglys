@@ -153,7 +153,7 @@ func NewDenoisingModel(modelDim int) *DenoisingModel {
 	// Residual blocks
 	dm.resBlocks = make([]ResidualBlock, numResBlocks)
 	for r := 0; r < numResBlocks; r++ {
-		dm.resBlocks[r] = newResidualBlock(hiddenDim, modelDim)
+		dm.resBlocks[r] = newResidualBlock(hiddenDim, dm.timeEmbed.dim)
 	}
 
 	// Output projection
