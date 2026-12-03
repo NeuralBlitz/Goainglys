@@ -30,6 +30,9 @@ type BasicTokenizer struct {
 }
 
 func NewBasicTokenizer(vocabSize int) *BasicTokenizer {
+	if vocabSize < 5 {
+		panic("vocabulary must contain five special tokens")
+	}
 	t := &BasicTokenizer{
 		Vocab:        make(map[string]int),
 		IdToVocab:    make([]string, vocabSize),
@@ -78,6 +81,9 @@ func NewBasicTokenizer(vocabSize int) *BasicTokenizer {
 	for i := 0; i < 26 && nextId < vocabSize; i++ {
 		for j := 0; j < 26 && nextId < vocabSize; j++ {
 			token := string(rune('a'+i)) + string(rune('a'+j))
+			if _, exists := t.Vocab[token]; exists {
+				continue
+			}
 			t.Vocab[token] = nextId
 			t.IdToVocab[nextId] = token
 			nextId++
@@ -91,6 +97,7 @@ func NewBasicTokenizer(vocabSize int) *BasicTokenizer {
 		nextId++
 	}
 
+	t.IdToVocab = t.IdToVocab[:nextId]
 	return t
 }
 
@@ -191,7 +198,10 @@ func (t *BasicTokenizer) AddTokens(tokens []string) int {
 }
 
 func (t *BasicTokenizer) BuildInputWithSpecialTokens(inputIds []int) []int {
-	return append([]int{t.CLS}, append(inputIds, t.SEP)...)
+	result := make([]int, 0, len(inputIds)+2)
+	result = append(result, t.CLS)
+	result = append(result, inputIds...)
+	return append(result, t.SEP)
 }
 
 type WordPieceTokenizer struct {
@@ -226,6 +236,9 @@ type BPETokenizer struct {
 }
 
 func NewBPETokenizer(vocabSize int) *BPETokenizer {
+	if vocabSize < 256 {
+		panic("BPE vocabulary must contain 256 base symbols")
+	}
 	bpe := &BPETokenizer{
 		Vocab:     make(map[string]int),
 		IdToVocab: make([]string, vocabSize),
@@ -274,19 +287,22 @@ func CreateSentencePair(text1, text2 string, tokenizer Tokenizer) ([]int, []int,
 
 	segmentIds1 := make([]int, len(ids1))
 	segmentIds2 := make([]int, len(ids2))
+	for i := range segmentIds2 {
+		segmentIds2[i] = 1
+	}
 
 	return ids1, ids2, append(segmentIds1, segmentIds2...)
 }
 
 func PadSequence(ids []int, maxLength int, padToken int) []int {
 	if len(ids) >= maxLength {
-		return ids[:maxLength]
+		return append([]int(nil), ids[:maxLength]...)
 	}
 	padding := make([]int, maxLength-len(ids))
 	for i := range padding {
 		padding[i] = padToken
 	}
-	return append(ids, padding...)
+	return append(append([]int(nil), ids...), padding...)
 }
 
 func CreateAttentionMask(ids []int, padToken int) []int {
