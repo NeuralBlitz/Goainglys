@@ -418,16 +418,12 @@ func (m *CharLM) trainStep(contexts [][]int, targets []int) (loss, acc float64) 
 	// output layer
 	dW2 := matTMul(h1, dlogits) // [H × V]
 	db2 := colSums(dlogits)
-	m.opt.step(3, m.W2.d, dW2.d)
-	m.opt.step(4, m.b2, db2)
 
 	if !m.freezeBase {
 		// hidden layer
 		dh1 := reluGrad(matMulTB(dlogits, m.W2), h1) // [batch × H]
 		dW1 := matTMul(x, dh1)
 		db1 := colSums(dh1)
-		m.opt.step(1, m.W1.d, dW1.d)
-		m.opt.step(2, m.b1, db1)
 
 		// embed scatter
 		dx := matMulTB(dh1, m.W1) // [batch × inputDim]
@@ -441,8 +437,12 @@ func (m *CharLM) trainStep(contexts [][]int, targets []int) (loss, acc float64) 
 				}
 			}
 		}
+		m.opt.step(1, m.W1.d, dW1.d)
+		m.opt.step(2, m.b1, db1)
 		m.opt.step(0, m.embed.d, dEmbed.d)
 	}
+	m.opt.step(3, m.W2.d, dW2.d)
+	m.opt.step(4, m.b2, db2)
 	return
 }
 
