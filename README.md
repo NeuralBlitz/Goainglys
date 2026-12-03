@@ -210,3 +210,9 @@ MIT License - Free to use, modify, and distribute.
 
 ---
 *Built with pure Go - zero external dependencies*
+
+## Filtered Vector Search Semantics
+
+`VectorDB.SearchWithFilter(query, k, filter)` now ranks **all vectors satisfying the predicate** before returning the closest `k`. Filtering a short approximate-neighbor list can silently miss eligible results when the filter is selective, so this method deliberately uses an **exact linear scan** over the stored vectors (approximately `O(N * dimension + N log N)` in the worst case with sorting).
+
+A `nil` predicate includes vectors whether or not they carry metadata. Scores use the database's selected similarity metric: ascending for Euclidean distance and descending for cosine similarity and dot product. Equal scores are ordered by vector ID for reproducibility. This filtered-search API does **not** inherit HNSW's approximate-search latency claims; benchmark it separately before citing performance numbers. Query vectors must have finite values.
