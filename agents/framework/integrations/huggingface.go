@@ -104,11 +104,18 @@ func (t *HuggingFaceTool) doRequest(method, endpoint string, body *strings.Reade
 	}
 	defer resp.Body.Close()
 
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1024*100))
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("Hugging Face HTTP status %d", resp.StatusCode)
+	}
+	const maxResponse = 100 * 1024
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse+1))
 	if err != nil {
 		return nil, err
 	}
 
+	if len(data) > maxResponse {
+		return nil, fmt.Errorf("Hugging Face response exceeds %d bytes", maxResponse)
+	}
 	return data, nil
 }
 
@@ -252,8 +259,10 @@ func (t *HuggingFaceTool) modelInfo(args map[string]any) (*core.ToolResult, erro
 	}
 
 	output := fmt.Sprintf("Model: %s\n\n", modelID)
-	output += fmt.Sprintf("Downloads: %s\n", formatDownloads(int64(model["downloads"].(float64))))
-	output += fmt.Sprintf("Likes: %d\n", int(model["likes"].(float64)))
+	downloads, _ := model["downloads"].(float64)
+	output += fmt.Sprintf("Downloads: %s\n", formatDownloads(int64(downloads)))
+	likes, _ := model["likes"].(float64)
+	output += fmt.Sprintf("Likes: %d\n", int(likes))
 	output += fmt.Sprintf("Tags: %s\n", strings.Join(tagStr[:min(10, len(tagStr))], ", "))
 
 	return &core.ToolResult{Content: output, Success: true}, nil
@@ -338,7 +347,8 @@ func (t *HuggingFaceTool) listSpaces(args map[string]any) (*core.ToolResult, err
 
 	for i, s := range spaces {
 		id, _ := s["id"].(string)
-		downloads := formatDownloads(int64(s["downloads"].(float64)))
+		count, _ := s["downloads"].(float64)
+		downloads := formatDownloads(int64(count))
 		output.WriteString(fmt.Sprintf("%d. %s | Downloads: %s\n", i+1, id, downloads))
 	}
 
