@@ -116,3 +116,13 @@ The database uses a Hierarchical Navigable Small World (HNSW) graph for approxim
 ## License
 
 MIT
+
+## Thread safety and ownership
+
+The `VectorDB` API serializes mutations and snapshot/compaction operations with a database-level read/write mutex. Reads use a database read lock; the internal HNSW index has its own lock. Lock acquisition order is **database -> WAL store -> HNSW index** (only relevant locks are acquired by a given operation). `SearchWithFilter` copies a consistent set of records under the database lock and releases it **before** invoking a user-provided predicate.
+
+**Ownership contract:** Callers must not modify a vector slice or metadata map while passing it into `Insert`, `Update`, or `BulkInsert`. Once a call finishes, the database owns a deep copy of the supplied data. `Get`, `Search`, and `SearchWithFilter` return independent copies. Nested metadata may contain scalar values, arrays, slices, and maps with string keys; unsupported values such as pointers, functions, structs, cycles, or maps with non-string keys are rejected. These restrictions are designed to prevent unsynchronized external mutation of stored records.
+
+The exact filtered search uses an in-memory snapshot, so its memory overhead scales with the size of the vector collection. It prioritizes correct filtered top-k results and avoids holding a database lock while application callbacks execute.
+
+**Known persistence limitation:** `Clear` is currently an *in-memory reset only*; clearing a persistent DB does not append deletion records to the WAL, so records may reappear after reopening. Do not use `Clear` as a persistent erase operation. See the tracking issue for durable clear semantics.
