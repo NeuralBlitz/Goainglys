@@ -185,9 +185,9 @@ type ResponseTimeMetrics struct {
 }
 
 func CalculateResponseTimeMetrics(totalTime float64, numTokens int) ResponseTimeMetrics {
-	if numTokens == 0 {
+	if numTokens <= 0 || totalTime <= 0 || math.IsNaN(totalTime) || math.IsInf(totalTime,0) {
 		return ResponseTimeMetrics{
-			TotalLatency:    totalTime,
+			TotalLatency:    math.Max(0, totalTime),
 			TokensPerSecond: 0,
 			TimePerToken:    0,
 		}
