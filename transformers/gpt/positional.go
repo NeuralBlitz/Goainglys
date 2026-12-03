@@ -15,6 +15,9 @@ func NewPositionalEncoding(dModel, maxLen, dropout float32) *PositionalEncoding 
 }
 
 func (p *PositionalEncoding) Forward(x *core.Tensor) *core.Tensor {
+	if len(x.Shape) != 2 && len(x.Shape) != 3 {
+		panic("positional encoding requires a 2D or 3D tensor")
+	}
 	var seqLen, dModel int
 	var batchSize int
 	if len(x.Shape) == 3 {
@@ -28,9 +31,9 @@ func (p *PositionalEncoding) Forward(x *core.Tensor) *core.Tensor {
 	}
 
 	pe := core.NewTensor(seqLen, dModel)
-	divTerm := make([]float32, dModel/2)
-	for i := 0; i < dModel/2; i++ {
-		divTerm[i] = float32(math.Exp(math.Log(10000) / float64(dModel) * float64(-2*i) / float64(dModel)))
+	divTerm := make([]float32, (dModel+1)/2)
+	for i := range divTerm {
+		divTerm[i] = float32(math.Exp(-math.Log(10000) * float64(2*i) / float64(dModel)))
 	}
 
 	for pos := 0; pos < seqLen; pos++ {
@@ -113,7 +116,7 @@ type ALiBiPositionalEncoding struct {
 func NewALiBiPositionalEncoding(numHeads int) *ALiBiPositionalEncoding {
 	slope := make([]float32, numHeads)
 	for i := 0; i < numHeads; i++ {
-		slope[i] = float32(math.Pow(2, float64(-(numHeads-1-i)/numHeads)))
+		slope[i] = float32(math.Pow(2, -float64(numHeads-1-i)/float64(numHeads)))
 	}
 	return &ALiBiPositionalEncoding{numHeads: numHeads, slope: slope}
 }
