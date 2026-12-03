@@ -191,6 +191,7 @@ func (t *GitTool) branch(args map[string]any) (*core.ToolResult, error) {
 		if !ok || name == "" {
 			output, err = t.runGit("branch")
 		} else {
+			if strings.HasPrefix(name, "-") { return &core.ToolResult{Content:"Invalid branch",Success:false},nil }
 			output, err = t.runGit("branch", name)
 		}
 	}
