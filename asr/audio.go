@@ -170,34 +170,47 @@ func (a *Audio) SaveWAV(filename string) error {
 
 // Resample resamples the audio to a new sample rate
 func (a *Audio) Resample(targetRate int) *Audio {
-	if a.SampleRate == targetRate {
-		return a
+	if a.SampleRate <= 0 || targetRate <= 0 {
+		panic("sample rates must be positive")
 	}
-
+	if a.SampleRate == targetRate {
+		return &Audio{
+			SampleRate: a.SampleRate,
+			Channels: a.Channels,
+			Samples: append([]float64(nil), a.Samples...),
+			Duration: a.Duration,
+		}
+	}
+	if len(a.Samples) == 0 {
+		return &Audio{SampleRate: targetRate, Channels: a.Channels, Duration: a.Duration}
+	}
 	ratio := float64(targetRate) / float64(a.SampleRate)
-	newLen := int(float64(len(a.Samples)) * ratio)
+	newCount := float64(len(a.Samples)) * ratio
+	if math.IsInf(newCount, 0) || newCount > float64(int(^uint(0)>>1)) {
+		panic("resampled audio is too large")
+	}
+	newLen := int(newCount)
+	if newLen < 1 {
+		newLen = 1
+	}
 	newSamples := make([]float64, newLen)
-
 	for i := 0; i < newLen; i++ {
 		pos := float64(i) / ratio
 		idx := int(pos)
-		frac := pos - float64(idx)
-
 		if idx >= len(a.Samples)-1 {
 			newSamples[i] = a.Samples[len(a.Samples)-1]
 		} else {
+			frac := pos - float64(idx)
 			newSamples[i] = a.Samples[idx]*(1-frac) + a.Samples[idx+1]*frac
 		}
 	}
-
 	return &Audio{
 		SampleRate: targetRate,
-		Channels:   a.Channels,
-		Samples:    newSamples,
-		Duration:   a.Duration,
+		Channels: a.Channels,
+		Samples: newSamples,
+		Duration: a.Duration,
 	}
 }
-
 // Normalize normalizes audio to [-1, 1] range
 func (a *Audio) Normalize() {
 	maxVal := 0.0
