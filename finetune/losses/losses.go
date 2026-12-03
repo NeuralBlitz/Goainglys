@@ -9,6 +9,9 @@ func CrossEntropy(logits []float32, targets []int, vocabSize int) float64 {
 		return 0
 	}
 
+	if vocabSize <= 0 || len(logits)%vocabSize != 0 || len(logits)/vocabSize != len(targets) {
+		return math.NaN()
+	}
 	seqLen := len(targets)
 	loss := 0.0
 	count := 0
@@ -44,48 +47,45 @@ func CrossEntropy(logits []float32, targets []int, vocabSize int) float64 {
 	return loss
 }
 
+// CrossEntropyWithSoftmax expects one target distribution per vocabulary-sized row.
 func CrossEntropyWithSoftmax(logits []float32, targets []float32, vocabSize int) float64 {
-	if len(logits) == 0 || len(targets) == 0 {
+	if len(logits) == 0 && len(targets) == 0 {
 		return 0
 	}
-
-	seqLen := len(targets)
+	if vocabSize <= 0 || len(logits) != len(targets) || len(logits)%vocabSize != 0 {
+		return math.NaN()
+	}
 	loss := 0.0
-
-	for i := 0; i < seqLen; i++ {
-		offset := i * vocabSize
-
-		maxLogit := float32(-math.MaxFloat32)
+	for offset := 0; offset < len(logits); offset += vocabSize {
+		maxLogit := float64(logits[offset])
+		for j := 1; j < vocabSize; j++ {
+			maxLogit = math.Max(maxLogit, float64(logits[offset+j]))
+		}
+		sum := 0.0
 		for j := 0; j < vocabSize; j++ {
-			if logits[offset+j] > maxLogit {
-				maxLogit = logits[offset+j]
+			sum += math.Exp(float64(logits[offset+j]) - maxLogit)
+		}
+		for j := 0; j < vocabSize; j++ {
+			target := float64(targets[offset+j])
+			if target < 0 || math.IsNaN(target) || math.IsInf(target, 0) {
+				return math.NaN()
+			}
+			if target != 0 {
+				loss += target * (math.Log(sum) - (float64(logits[offset+j]) - maxLogit))
 			}
 		}
-
-		sum := float32(0)
-		for j := 0; j < vocabSize; j++ {
-			sum += float32(math.Exp(float64(logits[offset+j] - maxLogit)))
-		}
-
-		logSumExp := float64(maxLogit) + math.Log(float64(sum))
-
-		targetVal := targets[i]
-		if targetVal > 0 {
-			loss += float64(targetVal) * (logSumExp - float64(logits[offset+i]))
-		}
 	}
-
-	return loss / float64(seqLen)
+	return loss / float64(len(logits)/vocabSize)
 }
 
 func MSE(predictions, targets []float32) float64 {
-	if len(predictions) != len(targets) {
+	if len(predictions) != len(targets) || len(predictions) == 0 {
 		return 0
 	}
 
 	sum := 0.0
 	for i := range predictions {
-		diff := float64(predictions[i] - targets[i])
+		diff := float64(predictions[i]) - float64(targets[i])
 		sum += diff * diff
 	}
 
@@ -93,18 +93,16 @@ func MSE(predictions, targets []float32) float64 {
 }
 
 func BinaryCrossEntropy(logits, targets []float32) float64 {
-	if len(logits) != len(targets) {
+	if len(logits) != len(targets) || len(logits) == 0 {
 		return 0
 	}
 
 	loss := 0.0
-	eps := 1e-7
 
 	for i := range logits {
-		p := float64(1.0 / (1.0 + math.Exp(-float64(logits[i]))))
-		p = math.Max(eps, math.Min(1.0-eps, p))
+		x := float64(logits[i])
 		t := float64(targets[i])
-		loss -= t*math.Log(p) + (1-t)*math.Log(1-p)
+		loss += math.Max(x, 0) - x*t + math.Log1p(math.Exp(-math.Abs(x)))
 	}
 
 	return loss / float64(len(logits))
