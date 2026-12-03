@@ -1,6 +1,9 @@
 package config
 
-import "fmt"
+import (
+	"fmt"
+	"math"
+)
 
 type FineTuneConfig struct {
 	Model        ModelConfig
@@ -189,8 +192,17 @@ func (c *FineTuneConfig) Validate() error {
 	if c.Training.BatchSize <= 0 {
 		return fmt.Errorf("batch size must be positive")
 	}
-	if c.Training.LearningRate <= 0 {
+	if c.Training.LearningRate <= 0 || math.IsNaN(c.Training.LearningRate) || math.IsInf(c.Training.LearningRate, 0) {
 		return fmt.Errorf("learning rate must be positive")
+	}
+	if c.Training.SequenceLength <= 0 || c.Training.GradientAccum <= 0 || c.Data.MaxLength <= 0 {
+		return fmt.Errorf("sequence length, gradient accumulation, and data length must be positive")
+	}
+	if c.Model.NumHeads <= 0 || c.Model.HiddenSize <= 0 || c.Model.HiddenSize%c.Model.NumHeads != 0 {
+		return fmt.Errorf("hidden size must be divisible by a positive head count")
+	}
+	if c.Lora.Enabled && (math.IsNaN(c.Lora.Dropout) || c.Lora.Dropout < 0 || c.Lora.Dropout >= 1) {
+		return fmt.Errorf("LoRA dropout must be in [0,1)")
 	}
 	if c.Lora.Enabled && c.Lora.Rank <= 0 {
 		return fmt.Errorf("LoRA rank must be positive when enabled")
