@@ -17,6 +17,9 @@ type Store struct {
 
 // NewStore creates a new experience store
 func NewStore(maxSize int) *Store {
+	if maxSize < 0 {
+		panic("experience capacity cannot be negative")
+	}
 	return &Store{
 		experiences: make([]core.Experience, 0, maxSize),
 		maxSize:     maxSize,
@@ -27,6 +30,7 @@ func NewStore(maxSize int) *Store {
 func (s *Store) Store(exp core.Experience) {
 	s.experiences = append(s.experiences, exp)
 	if len(s.experiences) > s.maxSize {
+		s.experiences[0] = core.Experience{}
 		s.experiences = s.experiences[1:]
 	}
 }
@@ -62,6 +66,9 @@ func (s *Store) Load(path string) error {
 	if err := json.Unmarshal(data, &experiences); err != nil {
 		return err
 	}
-	s.experiences = experiences
+	if len(experiences) > s.maxSize {
+		experiences = experiences[len(experiences)-s.maxSize:]
+	}
+	s.experiences = append([]core.Experience(nil), experiences...)
 	return nil
 }
