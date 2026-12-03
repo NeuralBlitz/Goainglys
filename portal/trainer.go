@@ -615,7 +615,7 @@ func (sm *SessionManager) runSession(s *TrainingSession) {
 	vocab := buildVocab(corpus)
 	tokens := vocab.Encode(corpus)
 
-	if len(tokens) < preset.ContextLen+2 {
+	if len(tokens) < preset.ContextLen+1 {
 		s.mu.Lock()
 		s.Status = StatusStopped
 		s.mu.Unlock()
@@ -726,7 +726,7 @@ func (sm *SessionManager) runSession(s *TrainingSession) {
 }
 
 func sampleBatch(tokens []int, contextLen, batchSize int) ([][]int, []int) {
-	maxStart := len(tokens) - contextLen - 1
+	maxStart := len(tokens) - contextLen
 	contexts := make([][]int, batchSize)
 	targets := make([]int, batchSize)
 	for b := 0; b < batchSize; b++ {
