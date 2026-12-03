@@ -49,6 +49,9 @@ type MetricsCollector struct {
 }
 
 func NewMetricsCollector(maxMetrics int) *MetricsCollector {
+	if maxMetrics < 0 {
+		panic("negative metrics capacity")
+	}
 	return &MetricsCollector{
 		metrics:    make([]TrainingMetrics, 0, maxMetrics),
 		maxMetrics: maxMetrics,
@@ -63,6 +66,11 @@ func NewMetricsCollector(maxMetrics int) *MetricsCollector {
 }
 
 func (mc *MetricsCollector) AddMetric(metric TrainingMetrics) {
+	for _, value := range []float64{metric.Loss, metric.Accuracy, metric.LearningRate, metric.Duration} {
+		if math.IsNaN(value) || math.IsInf(value, 0) {
+			return
+		}
+	}
 	mc.mu.Lock()
 	defer mc.mu.Unlock()
 	mc.metrics = append(mc.metrics, metric)
@@ -83,7 +91,7 @@ func (mc *MetricsCollector) GetDashboardData() DashboardData {
 
 	data := DashboardData{
 		ModelInfo: mc.modelInfo,
-		Metrics:   mc.metrics,
+		Metrics:   append([]TrainingMetrics{}, mc.metrics...),
 	}
 
 	if len(mc.metrics) > 0 {
@@ -114,7 +122,7 @@ func (mc *MetricsCollector) GetDashboardData() DashboardData {
 			last := mc.metrics[len(mc.metrics)-1]
 			first := mc.metrics[0]
 			totalTime := last.Timestamp.Sub(first.Timestamp).Seconds()
-			avgStepTime = totalTime / float64(len(mc.metrics)-1)
+			avgStepTime = math.Max(0, totalTime / float64(len(mc.metrics)-1))
 		}
 		data.EstTimeRemaining = avgStepTime * 100
 	}
