@@ -32,16 +32,7 @@ func main() {
 
 	server := NewAPIServer(registry)
 
-	mux := http.NewServeMux()
-	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/") {
-			server.ServeHTTP(w, r)
-		} else if r.URL.Path == "" || r.URL.Path == "/" {
-			http.ServeFile(w, r, "index.html")
-		} else {
-			http.ServeFile(w, r, r.URL.Path[1:])
-		}
-	}))
+	mux := newRegistryMux(server)
 
 	fmt.Printf("Model Registry starting on http://localhost:%d\n", port)
 	fmt.Println("API Endpoints:")
@@ -62,4 +53,22 @@ func main() {
 	if err := http.ListenAndServe(fmt.Sprintf(":%d", port), mux); err != nil {
 		fmt.Printf("Server error: %v\n", err)
 	}
+}
+
+// newRegistryMux exposes only the UI document at the root, never source
+// files, the Go module manifest, or the model artifact storage directory.
+func newRegistryMux(server *APIServer) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			server.ServeHTTP(w, r)
+			return
+		}
+		if r.URL.Path != "/" && r.URL.Path != "/index.html" {
+			http.NotFound(w, r)
+			return
+		}
+		http.ServeFile(w, r, "index.html")
+	}))
+	return mux
 }
