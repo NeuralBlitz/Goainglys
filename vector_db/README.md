@@ -93,19 +93,22 @@ Removes all vectors.
 - `EuclideanDistance`: Measures straight-line distance (lower is better)
 - `DotProduct`: Measures vector alignment (higher is better)
 
-## Performance
+## Performance and validation
 
-With 10,000 vectors of 128 dimensions:
-- Insert: ~300ms total for all vectors
-- Search (10 results): ~20µs
-- Brute force comparison: ~60µs per query
+The previous README listed approximate latency figures for 10,000 vectors without an associated executable benchmark report, machine specification, dataset seed, Go version or commit. Those values are **not verified** and have been removed.
 
-## Architecture
+The current index is a simplified graph-search implementation, not a fully validated multilayer HNSW reference. Graph reachability and recall can be affected by insertion and deletion ordering. Its worst-case cost and recall require empirical evaluation; do not assume logarithmic search complexity without measurements.
 
-The database uses a Hierarchical Navigable Small World (HNSW) graph for approximate nearest neighbor search, which provides:
-- Logarithmic search time complexity
-- High recall with low latency
-- Efficient memory usage
+A meaningful benchmark report should record:
+
+- The exact tested commit, Go toolchain, CPU, memory, OS and storage configuration
+- Dataset size, dimension, distribution, seed and query composition
+- Insert/update/delete workloads, p50/p95/p99 latency, throughput and allocations
+- Search k, ef-search configuration, similarity metric and brute-force recall@k
+- Warm-up, repetitions, concurrency, confidence intervals and failure outcomes
+- The fact that metadata-filtered search currently uses an exact linear scan, with higher memory and sorting overhead
+
+Until these measurements are reproducible, performance numbers should not be used as acceptance criteria or deployment promises. See Issue #5 for HNSW validation and Issue #8 for executable CI.
 
 ## Files
 
