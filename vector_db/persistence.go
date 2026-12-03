@@ -19,6 +19,12 @@ const (
 	opInsert byte = 1
 	opUpdate byte = 2
 	opDelete byte = 3
+
+	// These limits bound memory usage when replaying untrusted or corrupt WAL
+	// length fields. They are also enforced before appending new records.
+	maxWALIDBytes       = 1 << 20
+	maxWALVectorElements = 1 << 20
+	maxWALMetadataBytes = 16 << 20
 )
 
 // PersistentStore manages WAL and snapshots for VectorDB
@@ -120,21 +126,60 @@ func (ps *PersistentStore) WALAppendDelete(id string) error {
 //	[4 byte dim] [8*dim float64] [4 byte metaJSONLen] [metaJSON bytes]
 //
 // For delete: nothing more
+// validateWALMetadata rejects lengths that the on-disk uint16 key/value
+// encoding cannot represent, rather than silently truncating them.
+func validateWALMetadata(meta map[string]interface{}) error {
+	total := 0
+	for key, value := range meta {
+		valueText := fmt.Sprintf("%v", value)
+		if len(key) > 65535 || len(valueText) > 65535 {
+			return fmt.Errorf("WAL metadata key or value exceeds uint16 encoding")
+		}
+		recordSize := 4 + len(key) + len(valueText)
+		if recordSize > maxWALMetadataBytes-total {
+			return fmt.Errorf("WAL metadata exceeds %d bytes", maxWALMetadataBytes)
+		}
+		total += recordSize
+	}
+	return nil
+}
+
+// writeWALEntry writes one length-bounded WAL entry in the legacy on-disk
+// format. NOTE: flush does not guarantee crash durability or atomic writes.
 func (ps *PersistentStore) writeWALEntry(op byte, seq uint64, id string, vector []float64, meta map[string]interface{}) error {
+	if op != opInsert && op != opUpdate && op != opDelete {
+		return fmt.Errorf("unknown WAL operation: %d", op)
+	}
+	if len(id) > maxWALIDBytes {
+		return fmt.Errorf("WAL ID exceeds %d bytes", maxWALIDBytes)
+	}
+
+	var metaBytes []byte
+	if op == opInsert || op == opUpdate {
+		if len(vector) > maxWALVectorElements {
+			return fmt.Errorf("WAL vector exceeds %d elements", maxWALVectorElements)
+		}
+		for _, value := range vector {
+			if math.IsNaN(value) || math.IsInf(value, 0) {
+				return fmt.Errorf("WAL vector contains nonfinite element")
+			}
+		}
+		if err := validateWALMetadata(meta); err != nil {
+			return err
+		}
+		metaBytes = serializeMetadata(meta)
+	}
 	w := ps.walWriter
 	if w == nil {
 		return fmt.Errorf("WAL not open")
 	}
 
-	// op
 	if err := w.WriteByte(op); err != nil {
 		return err
 	}
-	// seqNum
 	if err := binary.Write(w, binary.LittleEndian, seq); err != nil {
 		return err
 	}
-	// id
 	idBytes := []byte(id)
 	if err := binary.Write(w, binary.LittleEndian, uint32(len(idBytes))); err != nil {
 		return err
@@ -144,29 +189,21 @@ func (ps *PersistentStore) writeWALEntry(op byte, seq uint64, id string, vector 
 	}
 
 	if op == opInsert || op == opUpdate {
-		// vector dimension
-		dim := len(vector)
-		if err := binary.Write(w, binary.LittleEndian, uint32(dim)); err != nil {
+		if err := binary.Write(w, binary.LittleEndian, uint32(len(vector))); err != nil {
 			return err
 		}
-		// vector data
-		for _, v := range vector {
-			if err := binary.Write(w, binary.LittleEndian, v); err != nil {
+		for _, value := range vector {
+			if err := binary.Write(w, binary.LittleEndian, value); err != nil {
 				return err
 			}
 		}
-		// metadata as simple key=value lines (avoids importing encoding/json)
-		metaBytes := serializeMetadata(meta)
 		if err := binary.Write(w, binary.LittleEndian, uint32(len(metaBytes))); err != nil {
 			return err
 		}
-		if len(metaBytes) > 0 {
-			if _, err := w.Write(metaBytes); err != nil {
-				return err
-			}
+		if _, err := w.Write(metaBytes); err != nil {
+			return err
 		}
 	}
-
 	return w.Flush()
 }
 
@@ -208,6 +245,32 @@ type WALEntry struct {
 	Metadata map[string]interface{}
 }
 
+// validWALMetadataEncoding rejects partial key/value frames. The metadata
+// decoder is otherwise permissive and would silently discard corrupt tails.
+func validWALMetadataEncoding(data []byte) bool {
+	for offset := 0; offset < len(data); {
+		if len(data)-offset < 2 {
+			return false
+		}
+		keyLen := int(binary.BigEndian.Uint16(data[offset : offset+2]))
+		offset += 2
+		if keyLen > len(data)-offset {
+			return false
+		}
+		offset += keyLen
+		if len(data)-offset < 2 {
+			return false
+		}
+		valueLen := int(binary.BigEndian.Uint16(data[offset : offset+2]))
+		offset += 2
+		if valueLen > len(data)-offset {
+			return false
+		}
+		offset += valueLen
+	}
+	return true
+}
+
 func readWALEntry(r *bufio.Reader) (WALEntry, error) {
 	var entry WALEntry
 
@@ -215,17 +278,22 @@ func readWALEntry(r *bufio.Reader) (WALEntry, error) {
 	if err != nil {
 		return entry, err
 	}
+	if op != opInsert && op != opUpdate && op != opDelete {
+		return entry, fmt.Errorf("invalid WAL operation %d", op)
+	}
 	entry.Op = op
 
 	if err := binary.Read(r, binary.LittleEndian, &entry.SeqNum); err != nil {
 		return entry, err
 	}
-
 	var idLen uint32
 	if err := binary.Read(r, binary.LittleEndian, &idLen); err != nil {
 		return entry, err
 	}
-	idBytes := make([]byte, idLen)
+	if idLen > maxWALIDBytes {
+		return entry, fmt.Errorf("WAL ID length %d exceeds limit", idLen)
+	}
+	idBytes := make([]byte, int(idLen))
 	if _, err := io.ReadFull(r, idBytes); err != nil {
 		return entry, err
 	}
@@ -236,26 +304,36 @@ func readWALEntry(r *bufio.Reader) (WALEntry, error) {
 		if err := binary.Read(r, binary.LittleEndian, &dim); err != nil {
 			return entry, err
 		}
-		entry.Vector = make([]float64, dim)
+		if dim > maxWALVectorElements {
+			return entry, fmt.Errorf("WAL vector dimension %d exceeds limit", dim)
+		}
+		entry.Vector = make([]float64, int(dim))
 		for i := range entry.Vector {
 			if err := binary.Read(r, binary.LittleEndian, &entry.Vector[i]); err != nil {
 				return entry, err
 			}
+			if math.IsNaN(entry.Vector[i]) || math.IsInf(entry.Vector[i], 0) {
+				return entry, fmt.Errorf("WAL vector contains nonfinite element")
+			}
 		}
-
 		var metaLen uint32
 		if err := binary.Read(r, binary.LittleEndian, &metaLen); err != nil {
 			return entry, err
 		}
+		if metaLen > maxWALMetadataBytes {
+			return entry, fmt.Errorf("WAL metadata length %d exceeds limit", metaLen)
+		}
 		if metaLen > 0 {
-			metaBytes := make([]byte, metaLen)
+			metaBytes := make([]byte, int(metaLen))
 			if _, err := io.ReadFull(r, metaBytes); err != nil {
 				return entry, err
+			}
+			if !validWALMetadataEncoding(metaBytes) {
+				return entry, fmt.Errorf("malformed WAL metadata encoding")
 			}
 			entry.Metadata = deserializeMetadata(metaBytes)
 		}
 	}
-
 	return entry, nil
 }
 
