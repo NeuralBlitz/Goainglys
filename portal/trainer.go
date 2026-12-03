@@ -641,6 +641,16 @@ func (sm *SessionManager) runSession(s *TrainingSession) {
 	if preset.FreezeBase {
 		model.freezeBase = false
 		for ws := 0; ws < 100; ws++ {
+			select {
+			case <-s.stop:
+				s.mu.Lock()
+				s.Status = StatusStopped
+				now := time.Now()
+				s.CompletedAt = &now
+				s.mu.Unlock()
+				return
+			default:
+			}
 			ctxs, tgts := sampleBatch(tokens, preset.ContextLen, bs)
 			model.trainStep(ctxs, tgts)
 		}
