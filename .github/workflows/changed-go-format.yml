@@ -1,0 +1,45 @@
+name: Changed Go formatting
+
+on:
+  pull_request:
+    paths:
+      - "**/*.go"
+      - ".github/workflows/changed-go-format.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gofmt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.x"
+          cache: false
+      - name: Validate format of changed Go files
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "${BASE_SHA}" ]]; then
+            BASE_SHA="$(git merge-base HEAD origin/main)"
+          fi
+          mapfile -d '' -t files < <(git diff --name-only -z --diff-filter=ACMR "${BASE_SHA}" HEAD -- '*.go')
+          if (( ${#files[@]} == 0 )); then
+            echo "No changed Go files"
+            exit 0
+          fi
+          mapfile -t unformatted < <(gofmt -l "${files[@]}")
+          if (( ${#unformatted[@]} > 0 )); then
+            printf 'Unformatted Go files:\n'
+            printf '%s\n' "${unformatted[@]}"
+            exit 1
+          fi
+          echo "All changed Go files are formatted"
