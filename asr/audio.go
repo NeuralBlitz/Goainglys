@@ -179,6 +179,7 @@ func (a *Audio) Resample(targetRate int) *Audio {
 func (a *Audio) Normalize() {
 	maxVal := 0.0
 	for _, s := range a.Samples {
+		if math.IsNaN(s) || math.IsInf(s,0) { panic("nonfinite audio sample") }
 		if math.Abs(s) > maxVal {
 			maxVal = math.Abs(s)
 		}
