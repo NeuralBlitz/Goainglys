@@ -106,9 +106,9 @@ func (t *GitTool) clone(args map[string]any) (*core.ToolResult, error) {
 		dest = d
 	}
 
-	cmd := exec.Command("git", "clone", repo)
+	cmd := exec.Command("git", "clone", "--", repo)
 	if dest != "" {
-		cmd = exec.Command("git", "clone", repo, dest)
+		cmd = exec.Command("git", "clone", "--", repo, dest)
 	}
 	cmd.Dir = ""
 
