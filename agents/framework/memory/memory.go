@@ -123,6 +123,7 @@ func (m *VectorMemory) Add(entry MemoryEntry) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	entry.Embedding = append([]float32(nil), entry.Embedding...)
 	entry.ID = core.GenerateID()
 	entry.Timestamp = time.Now()
 
