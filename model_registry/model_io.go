@@ -88,7 +88,7 @@ func ImportFromRegistry(registryPath, modelName string) (*SerializedModel, map[s
 	}
 
 	var metadata map[string]any
-	json.Unmarshal(metaData, &metadata)
+	if err := json.Unmarshal(metaData, &metadata); err != nil { return nil, nil, err }
 
 	return model, metadata, nil
 }
