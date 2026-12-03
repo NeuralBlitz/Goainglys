@@ -238,6 +238,19 @@ func (index *HNSWIndex) Search(query []float64, k int, metric SimilarityMetric) 
 	visited := make(map[*HNSWNode]bool)
 	collectNeighbors(current, 0, visited, &allNodes)
 
+	// Deleted vertices may disconnect the graph. When fewer than k nodes
+	// are reachable, backfill from the index map rather than silently
+	// pretending no other vectors exist. This is a correctness fallback,
+	// not a guarantee of exact top-k recall for all approximate searches.
+	if len(allNodes) < k {
+		for _, node := range index.nodes {
+			if !visited[node] {
+				visited[node] = true
+				allNodes = append(allNodes, node)
+			}
+		}
+	}
+
 	if len(allNodes) == 0 {
 		allNodes = append(allNodes, current)
 	}
@@ -255,8 +268,11 @@ func (index *HNSWIndex) Search(query []float64, k int, metric SimilarityMetric) 
 		}
 	}
 
-	// Sort by score
+	// Sort by score, breaking ties deterministically by node ID.
 	sort.Slice(scored, func(i, j int) bool {
+		if scored[i].score == scored[j].score {
+			return scored[i].node.ID < scored[j].node.ID
+		}
 		if metric == EuclideanDistance {
 			return scored[i].score < scored[j].score
 		}
