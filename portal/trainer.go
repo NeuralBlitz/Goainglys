@@ -167,8 +167,7 @@ func (m *Mat) clone() *Mat {
 func randMatN(r, c int, std float64) *Mat {
 	m := newMat(r, c)
 	for i := range m.d {
-		u1, u2 := rand.Float64()+1e-10, rand.Float64()
-		m.d[i] = math.Sqrt(-2*math.Log(u1)) * math.Cos(2*math.Pi*u2) * std
+		m.d[i] = rand.NormFloat64() * std
 	}
 	return m
 }
