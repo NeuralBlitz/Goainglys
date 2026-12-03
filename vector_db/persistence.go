@@ -220,7 +220,7 @@ func (ps *PersistentStore) ReadWAL(afterSeq uint64) ([]WALEntry, error) {
 
 	var entries []WALEntry
 	r := bufio.NewReaderSize(f, 64*1024)
-
+	var previous uint64
 	for {
 		entry, err := readWALEntry(r)
 		if err == io.EOF {
@@ -229,6 +229,10 @@ func (ps *PersistentStore) ReadWAL(afterSeq uint64) ([]WALEntry, error) {
 		if err != nil {
 			return entries, fmt.Errorf("read WAL entry: %w", err)
 		}
+		if entry.SeqNum == 0 || (previous != 0 && entry.SeqNum <= previous) {
+			return nil, fmt.Errorf("WAL sequence numbers must increase strictly: previous=%d current=%d", previous, entry.SeqNum)
+		}
+		previous = entry.SeqNum
 		if entry.SeqNum > afterSeq {
 			entries = append(entries, entry)
 		}
