@@ -197,6 +197,9 @@ const (
 )
 
 func NewScheduler(optimizer Optimizer, schedulerType SchedulerType, warmupSteps, totalSteps int, baseLR float32) *Scheduler {
+	if totalSteps <= 0 || warmupSteps < 0 || warmupSteps >= totalSteps || baseLR < 0 || math.IsNaN(float64(baseLR)) || math.IsInf(float64(baseLR), 0) {
+		panic("invalid scheduler configuration")
+	}
 	return &Scheduler{
 		optimizer:     optimizer,
 		schedulerType: schedulerType,
@@ -208,7 +211,9 @@ func NewScheduler(optimizer Optimizer, schedulerType SchedulerType, warmupSteps,
 }
 
 func (s *Scheduler) Step() {
-	s.currentStep++
+	if s.currentStep < s.totalSteps {
+		s.currentStep++
+	}
 	lr := s.getLR()
 	s.optimizer.SetLearningRate(lr)
 }
@@ -220,11 +225,11 @@ func (s *Scheduler) getLR() float32 {
 
 	switch s.schedulerType {
 	case SchedulerLinear:
-		progress := float32(s.currentStep-s.warmupSteps) / float32(s.totalSteps-s.warmupSteps)
+		progress := float32(math.Min(1, math.Max(0, float64(s.currentStep-s.warmupSteps)/float64(s.totalSteps-s.warmupSteps))))
 		return s.baseLR * (1.0 - progress)
 
 	case SchedulerCosine:
-		progress := float32(s.currentStep-s.warmupSteps) / float32(s.totalSteps-s.warmupSteps)
+		progress := float32(math.Min(1, math.Max(0, float64(s.currentStep-s.warmupSteps)/float64(s.totalSteps-s.warmupSteps))))
 		return s.baseLR * 0.5 * (1.0 + float32(math.Cos(math.Pi*float64(progress))))
 
 	case SchedulerConstant:
