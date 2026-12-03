@@ -146,7 +146,7 @@ func (a *Audio) Resample(targetRate int) *Audio {
 		}
 	}
 	if len(a.Samples) == 0 {
-		return &Audio{SampleRate: targetRate, Channels: a.Channels, Duration: a.Duration}
+		return &Audio{SampleRate: targetRate, Channels: a.Channels, Duration: 0}
 	}
 	ratio := float64(targetRate) / float64(a.SampleRate)
 	newCount := float64(len(a.Samples)) * ratio
