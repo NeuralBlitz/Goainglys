@@ -65,17 +65,17 @@ func TestSaveSnapshotRejectsInvalidDataWithoutDamagingPreviousSnapshot(t *testin
 		restore func()
 	}{
 		{
-			name: "nonfinite vector",
+			name:    "nonfinite vector",
 			invalid: func() { db.vectors["good"][0] = math.NaN() },
 			restore: func() { db.vectors["good"][0] = 1 },
 		},
 		{
-			name: "empty ID",
+			name:    "empty ID",
 			invalid: func() { db.vectors[""] = []float64{3, 4} },
 			restore: func() { delete(db.vectors, "") },
 		},
 		{
-			name: "vector dimension mismatch",
+			name:    "vector dimension mismatch",
 			invalid: func() { db.vectors["good"] = []float64{3} },
 			restore: func() { db.vectors["good"] = []float64{1, 2} },
 		},
