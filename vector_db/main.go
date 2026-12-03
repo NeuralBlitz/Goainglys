@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"sort"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -144,29 +145,58 @@ func (db *VectorDB) Search(query []float64, k int) ([]VectorItem, error) {
 	return results, nil
 }
 
-// SearchWithFilter finds k nearest neighbors with metadata filter
+// SearchWithFilter returns the closest k vectors satisfying filter.
+// Filtering after an approximate top-k search can omit valid matches whenever
+// the predicate is selective. This method deliberately performs an exact,
+// O(number of vectors * dimension) scan for correct filtered top-k semantics.
+// A nil filter matches all vectors, including vectors without metadata.
 func (db *VectorDB) SearchWithFilter(query []float64, k int, filter func(map[string]interface{}) bool) ([]VectorItem, error) {
 	if len(query) != db.dimension {
 		return nil, fmt.Errorf("query vector dimension mismatch")
 	}
-
-	results, err := db.index.Search(query, k*2, db.metric)
-	if err != nil {
-		return nil, err
+	if k < 0 {
+		return nil, fmt.Errorf("k must be nonnegative")
 	}
-
-	var filtered []VectorItem
-	for _, item := range results {
-		if meta, ok := db.metadata[item.ID]; ok && filter(meta) {
-			item.Metadata = meta
-			filtered = append(filtered, item)
-			if len(filtered) == k {
-				break
-			}
+	if k == 0 {
+		return []VectorItem{}, nil
+	}
+	for _, value := range query {
+		if math.IsNaN(value) || math.IsInf(value, 0) {
+			return nil, fmt.Errorf("query vector must contain finite values")
 		}
 	}
 
-	return filtered, nil
+	matches := make([]VectorItem, 0)
+	for id, vector := range db.vectors {
+		metadata := db.metadata[id]
+		if filter != nil && !filter(metadata) {
+			continue
+		}
+		score := CalculateSimilarity(query, vector, db.metric)
+		if math.IsNaN(score) || math.IsInf(score, 0) {
+			return nil, fmt.Errorf("nonfinite similarity for vector %q", id)
+		}
+		matches = append(matches, VectorItem{
+			ID:       id,
+			Vector:   vector,
+			Metadata: metadata,
+			Score:    score,
+		})
+	}
+
+	sort.Slice(matches, func(i, j int) bool {
+		if matches[i].Score == matches[j].Score {
+			return matches[i].ID < matches[j].ID
+		}
+		if db.metric == EuclideanDistance {
+			return matches[i].Score < matches[j].Score
+		}
+		return matches[i].Score > matches[j].Score
+	})
+	if len(matches) > k {
+		matches = matches[:k]
+	}
+	return matches, nil
 }
 
 // Get retrieves a vector by ID
