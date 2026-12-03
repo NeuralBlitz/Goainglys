@@ -450,6 +450,8 @@ func (d *Diffusion) Sample(numSamples int) [][]float64 {
 // DDIMSampler performs DDIM (Denoising Diffusion Implicit Models) sampling
 // numSteps: number of denoising steps (typically less than full timesteps)
 func (d *Diffusion) DDIMSampler(numSamples, numSteps int) [][]float64 {
+	if numSteps < 1 || numSteps > d.config.Timesteps || numSamples < 0 { panic("invalid DDIM sampling configuration") }
+	if numSamples == 0 { return [][]float64{} }
 	dim := d.config.ModelDim
 
 	// Select step size
