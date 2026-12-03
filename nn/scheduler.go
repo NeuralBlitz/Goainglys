@@ -82,6 +82,7 @@ func (s *Scheduler) GetCurrentStep() int {
 }
 
 func (s *Scheduler) SetTotalSteps(steps int) {
+	if steps <= 0 || steps < s.warmupSteps { panic("invalid total steps") }
 	s.totalSteps = steps
 }
 
