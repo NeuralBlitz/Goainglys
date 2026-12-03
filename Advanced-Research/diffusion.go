@@ -389,6 +389,8 @@ func (d *Diffusion) ForwardDiffusion(x0 [][]float64, t int) ([][]float64, [][]fl
 // numSamples: number of samples to generate
 // Returns: generated samples (numSamples x dim)
 func (d *Diffusion) Sample(numSamples int) [][]float64 {
+	if numSamples == 0 { return [][]float64{} }
+	if numSamples < 0 { panic("negative sample count") }
 	dim := d.config.ModelDim
 
 	// Start from random noise
