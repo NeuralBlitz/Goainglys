@@ -56,7 +56,7 @@ type DataLoader struct {
 }
 
 func NewDataLoader(dataset *Dataset, cfg config.DataConfig) *DataLoader {
-	return &DataLoader{
+	loader := &DataLoader{
 		dataset:   dataset,
 		batchSize: cfg.MaxLength,
 		seqLength: cfg.MaxLength,
@@ -65,18 +65,29 @@ func NewDataLoader(dataset *Dataset, cfg config.DataConfig) *DataLoader {
 		index:     0,
 		indices:   make([]int, len(dataset.Tokens)),
 	}
+	loader.Init()
+	return loader
 }
 
 func (d *DataLoader) Init() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.index = 0
 	for i := range d.indices {
 		d.indices[i] = i
 	}
 	if d.shuffle {
-		d.Shuffle()
+		d.shuffleLocked()
 	}
 }
 
 func (d *DataLoader) Shuffle() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.shuffleLocked()
+}
+
+func (d *DataLoader) shuffleLocked() {
 	for i := len(d.indices) - 1; i > 0; i-- {
 		j := rand.Intn(i + 1)
 		d.indices[i], d.indices[j] = d.indices[j], d.indices[i]
@@ -106,9 +117,11 @@ func (d *DataLoader) Next() ([]int, []int, bool) {
 }
 
 func (d *DataLoader) Reset() {
+	d.mu.Lock()
+	defer d.mu.Unlock()
 	d.index = 0
 	if d.shuffle {
-		d.Shuffle()
+		d.shuffleLocked()
 	}
 }
 
@@ -178,6 +191,7 @@ func LoadChatMLDataset(path string, tokenizer Tokenizer, maxLength int) (*Datase
 	var names []string
 
 	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
 	lineNum := 0
 
 	for scanner.Scan() {
@@ -204,6 +218,9 @@ func LoadChatMLDataset(path string, tokenizer Tokenizer, maxLength int) (*Datase
 		labels = append(labels, labelTokens)
 		names = append(names, fmt.Sprintf("sample_%d", lineNum))
 		lineNum++
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("scan ChatML: %w", err)
 	}
 
 	return &Dataset{
@@ -363,6 +380,9 @@ func (c *Collator) Collate(batch [][]int) ([][]int, []int) {
 		padded := make([]int, seqLength)
 		mask := make([]int, seqLength)
 
+		for j := range padded {
+			padded[j] = c.padTokenID
+		}
 		copy(padded, seq)
 		for j := 0; j < len(seq) && j < seqLength; j++ {
 			mask[j] = 1
@@ -372,6 +392,9 @@ func (c *Collator) Collate(batch [][]int) ([][]int, []int) {
 		attentionMasks[i] = mask
 	}
 
+	if batchSize == 0 {
+		return inputs, nil
+	}
 	return inputs, attentionMasks[0]
 }
 
