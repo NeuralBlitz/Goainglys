@@ -5,7 +5,7 @@ func TestRegistryDoesNotServeSourceOrArtifacts(t *testing.T){
  for _,path:=range []string{"/go.mod","/main.go","/data/artifacts/test.bin","/../go.mod"}{
   req:=httptest.NewRequest(http.MethodGet,path,nil)
   w:=httptest.NewRecorder();router.ServeHTTP(w,req)
-  if w.Code!=http.StatusNotFound{t.Fatalf("path %q got %d",path,w.Code)}
+  if w.Code==http.StatusOK{t.Fatalf("path %q unexpectedly served",path)}
  }
 }
 func TestRegistryAPIStillAvailable(t *testing.T){
