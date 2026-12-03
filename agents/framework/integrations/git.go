@@ -300,7 +300,7 @@ func (t *GitTool) add(args map[string]any) (*core.ToolResult, error) {
 		path = p
 	}
 
-	_, err := t.runGit("add", path)
+	_, err := t.runGit("add", "--", path)
 	if err != nil {
 		return &core.ToolResult{Content: fmt.Sprintf("Add failed: %v", err), Success: false}, nil
 	}
