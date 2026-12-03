@@ -281,7 +281,7 @@ func softmaxCE(logits *Mat, targets []int) (*Mat, float64) {
 		for j := 0; j < logits.c; j++ {
 			probs.d[base+j] /= sum
 		}
-		loss -= math.Log(math.Max(probs.d[base+targets[i]], 1e-10))
+		loss += (maxV - logits.d[base+targets[i]]) + math.Log(sum)
 	}
 	return probs, loss / float64(logits.r)
 }
