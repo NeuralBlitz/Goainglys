@@ -476,7 +476,7 @@ func (d *Diffusion) DDIMSampler(numSamples, numSteps int) [][]float64 {
 		predNoise := d.DenoisingModel.Forward(xT, timesteps)
 
 		// Compute parameters
-		_ = d.AlphaBar[t] // alpha at current step
+		alphaBar := d.AlphaBar[t]
 
 		var alphaBarTMinusStep float64
 		if step > 0 {
@@ -492,11 +492,8 @@ func (d *Diffusion) DDIMSampler(numSamples, numSteps int) [][]float64 {
 			// x_{t-1} = sqrt(alpha_bar_{t-step}) * pred + sqrt(1 - alpha_bar_t) * noise
 			for j := 0; j < dim; j++ {
 				dirTerm := predNoise[i][j] * math.Sqrt(1-alphaBarTMinusStep)
-				xT[i][j] = sqrtAlphaBarTMinusStep*xT[i][j] - dirTerm
-
-				if step > 0 {
-					xT[i][j] += math.Sqrt(1-alphaBarTMinusStep) * rand.NormFloat64() * 0.001
-				}
+				predClean := (xT[i][j] - math.Sqrt(1-alphaBar)*predNoise[i][j]) / math.Sqrt(alphaBar)
+				xT[i][j] = sqrtAlphaBarTMinusStep*predClean + dirTerm
 			}
 		}
 	}
