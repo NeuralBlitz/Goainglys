@@ -216,6 +216,12 @@ func (a *Audio) Normalize() {
 
 // PreEmphasis applies pre-emphasis filter to boost high frequencies
 func (a *Audio) PreEmphasis(coef float64) {
+	if math.IsNaN(coef) || math.IsInf(coef, 0) {
+		panic("pre-emphasis coefficient must be finite")
+	}
+	if len(a.Samples) == 0 {
+		return
+	}
 	for i := len(a.Samples) - 1; i > 0; i-- {
 		a.Samples[i] = a.Samples[i] - coef*a.Samples[i-1]
 	}
