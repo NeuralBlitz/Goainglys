@@ -1,0 +1,41 @@
+name: Tensor correctness
+
+on:
+  push:
+    paths:
+      - "tensor/**"
+      - "go.mod"
+      - ".github/workflows/tensor-ci.yml"
+  pull_request:
+    paths:
+      - "tensor/**"
+      - "go.mod"
+      - ".github/workflows/tensor-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tensor:
+    name: Go test and vet (tensor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Format check
+        run: |
+          output=$(gofmt -l tensor)
+          if [ -n "$output" ]; then
+            echo "Go formatting differences:"
+            echo "$output"
+            exit 1
+          fi
+      - name: Unit and regression tests
+        run: go test -count=1 ./tensor
+      - name: Static analysis
+        run: go vet ./tensor
