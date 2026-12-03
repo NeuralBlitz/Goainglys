@@ -427,11 +427,11 @@ func (d *Diffusion) Sample(numSamples int) [][]float64 {
 
 		// Compute x_{t-1}
 		for i := 0; i < numSamples; i++ {
-			// x_{t-1} = (x_t - sqrt(1-alpha_bar_t) * pred_noise) / sqrt(alpha_t) + z * sigma_t
+			// x_{t-1} = (x_t - beta_t / sqrt(1-alpha_bar_t) * pred_noise) / sqrt(alpha_t) + z * sigma_t
 			sigmaT := math.Sqrt((1 - alphaBarTMinus1) / (1 - alphaBarT) * betaT)
 
 			for j := 0; j < dim; j++ {
-				mean := (xT[i][j] - sqrtOneMinusAlphaBarT*predNoise[i][j]) / sqrtAlphaT
+				mean := (xT[i][j] - (betaT/sqrtOneMinusAlphaBarT)*predNoise[i][j]) / sqrtAlphaT
 
 				var z float64
 				if t > 0 {
