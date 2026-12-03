@@ -253,9 +253,14 @@ func CalculateNDCG(retrieved []string, relevance []int, k int) float64 {
 		return 0
 	}
 
+	// Relevance may contain fewer judgments than retrieved documents.
+	// Do not index beyond the available ground-truth labels.
 	actualK := k
 	if actualK > len(retrieved) {
 		actualK = len(retrieved)
+	}
+	if actualK > len(relevance) {
+		actualK = len(relevance)
 	}
 
 	dcg := 0.0
