@@ -123,6 +123,11 @@ func (m *VectorMemory) Add(entry MemoryEntry) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	if entry.Metadata != nil {
+		metadata := make(map[string]any, len(entry.Metadata))
+		for k,v := range entry.Metadata { metadata[k] = v }
+		entry.Metadata = metadata
+	}
 	entry.ID = core.GenerateID()
 	entry.Timestamp = time.Now()
 
