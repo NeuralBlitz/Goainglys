@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 )
 
@@ -116,14 +117,10 @@ func SaveModelBinary(model map[string]*Tensor, filepath string) error {
 	return nil
 }
 
+// Binary weights are IEEE-754 bit patterns. Files written by the old
+// numeric-cast implementation cannot recover lost fractional information.
 func float32ToUint32(f float32) uint32 {
-	bits := uint32(0)
-	if f < 0 {
-		bits = uint32(int32(f))
-	} else {
-		bits = uint32(f)
-	}
-	return bits
+	return math.Float32bits(f)
 }
 
 func LoadModelBinary(filepath string) (map[string]*Tensor, error) {
@@ -164,7 +161,7 @@ func LoadModelBinary(filepath string) (map[string]*Tensor, error) {
 		file.Read(dataBytes)
 		for i := 0; i < int(dataLen); i++ {
 			bits := uint32(dataBytes[i*4])<<24 | uint32(dataBytes[i*4+1])<<16 | uint32(dataBytes[i*4+2])<<8 | uint32(dataBytes[i*4+3])
-			data[i] = float32(bits)
+			data[i] = math.Float32frombits(bits)
 		}
 
 		model[name] = &Tensor{
