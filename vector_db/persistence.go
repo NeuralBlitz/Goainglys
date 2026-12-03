@@ -22,9 +22,9 @@ const (
 
 	// These limits bound memory usage when replaying untrusted or corrupt WAL
 	// length fields. They are also enforced before appending new records.
-	maxWALIDBytes       = 1 << 20
+	maxWALIDBytes        = 1 << 20
 	maxWALVectorElements = 1 << 20
-	maxWALMetadataBytes = 16 << 20
+	maxWALMetadataBytes  = 16 << 20
 )
 
 // PersistentStore manages WAL and snapshots for VectorDB
