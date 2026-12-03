@@ -185,22 +185,75 @@ func BackwardSoftmax(x, grad *Tensor, axis int) *Tensor {
 }
 
 // BackwardLayerNorm computes gradients for layer normalization
+// BackwardLayerNorm computes gradients of affine layer normalization along the
+// final tensor dimension: y = gamma * (x - mean) / sqrt(variance + eps) + beta.
+// gamma and beta have shape [features] and are shared across all leading axes.
 func BackwardLayerNorm(x, gamma, beta, grad *Tensor, eps float64) (*Tensor, *Tensor, *Tensor) {
-	// Simplified backward pass for layer norm
-	// In practice, this is more complex
-	dgamma := New(gamma.Shape...)
-	dbeta := New(beta.Shape...)
-	dx := New(x.Shape...)
-
-	// For now, just pass through gradients
-	copy(dx.Data, grad.Data)
-
-	// gamma and beta gradients (simplified)
-	for i := 0; i < gamma.Size(); i++ {
-		dgamma.Data[i] = 0.01 // Small learning rate for gamma
-		dbeta.Data[i] = 0.01  // Small learning rate for beta
+	if x == nil || gamma == nil || beta == nil || grad == nil {
+		panic("BackwardLayerNorm: nil tensor")
+	}
+	if len(x.Shape) == 0 || x.Shape[len(x.Shape)-1] <= 0 {
+		panic("BackwardLayerNorm: invalid feature dimension")
+	}
+	if !(eps > 0) || math.IsInf(eps, 0) {
+		panic("BackwardLayerNorm: eps must be finite and positive")
 	}
 
+	features := x.Shape[len(x.Shape)-1]
+	if len(gamma.Shape) != 1 || gamma.Shape[0] != features ||
+		len(beta.Shape) != 1 || beta.Shape[0] != features {
+		panic("BackwardLayerNorm: gamma and beta must match the final dimension")
+	}
+	if len(grad.Shape) != len(x.Shape) {
+		panic("BackwardLayerNorm: gradient shape mismatch")
+	}
+	for i := range x.Shape {
+		if grad.Shape[i] != x.Shape[i] {
+			panic("BackwardLayerNorm: gradient shape mismatch")
+		}
+	}
+
+	dx := New(x.Shape...)
+	dgamma := New(gamma.Shape...)
+	dbeta := New(beta.Shape...)
+	n := float64(features)
+
+	for row := 0; row < x.Size()/features; row++ {
+		base := row * features
+		mean := 0.0
+		for j := 0; j < features; j++ {
+			mean += x.Data[base+j]
+		}
+		mean /= n
+
+		variance := 0.0
+		for j := 0; j < features; j++ {
+			diff := x.Data[base+j] - mean
+			variance += diff * diff
+		}
+		variance /= n
+		invStd := 1 / math.Sqrt(variance+eps)
+
+		sumWeighted := 0.0
+		sumWeightedNorm := 0.0
+		for j := 0; j < features; j++ {
+			normalized := (x.Data[base+j] - mean) * invStd
+			dy := grad.Data[base+j]
+			weighted := dy * gamma.Data[j]
+			dbeta.Data[j] += dy
+			dgamma.Data[j] += dy * normalized
+			sumWeighted += weighted
+			sumWeightedNorm += weighted * normalized
+		}
+
+		meanWeighted := sumWeighted / n
+		meanWeightedNorm := sumWeightedNorm / n
+		for j := 0; j < features; j++ {
+			normalized := (x.Data[base+j] - mean) * invStd
+			weighted := grad.Data[base+j] * gamma.Data[j]
+			dx.Data[base+j] = invStd * (weighted - meanWeighted - normalized*meanWeightedNorm)
+		}
+	}
 	return dx, dgamma, dbeta
 }
 
@@ -248,33 +301,35 @@ func Softmax(x *Tensor, axis int) *Tensor {
 	return result
 }
 
+// LayerNorm normalizes each vector along the final tensor dimension without
+// learned affine parameters. It supports tensors of any positive rank.
 func LayerNorm(x *Tensor, eps float64) *Tensor {
+	if x == nil || len(x.Shape) == 0 || x.Shape[len(x.Shape)-1] <= 0 {
+		panic("LayerNorm: invalid feature dimension")
+	}
+	if !(eps > 0) || math.IsInf(eps, 0) {
+		panic("LayerNorm: eps must be finite and positive")
+	}
+
 	result := New(x.Shape...)
-	featureDim := x.Shape[len(x.Shape)-1]
-
-	batchSize := x.Size() / featureDim
-
-	for b := 0; b < batchSize; b++ {
+	features := x.Shape[len(x.Shape)-1]
+	n := float64(features)
+	for row := 0; row < x.Size()/features; row++ {
+		base := row * features
 		mean := 0.0
-		for j := 0; j < featureDim; j++ {
-			idx := b*featureDim + j
-			mean += x.Data[idx]
+		for j := 0; j < features; j++ {
+			mean += x.Data[base+j]
 		}
-		mean /= float64(featureDim)
-
+		mean /= n
 		variance := 0.0
-		for j := 0; j < featureDim; j++ {
-			idx := b*featureDim + j
-			diff := x.Data[idx] - mean
+		for j := 0; j < features; j++ {
+			diff := x.Data[base+j] - mean
 			variance += diff * diff
 		}
-		variance /= float64(featureDim)
-
-		std := math.Sqrt(variance + eps)
-
-		for j := 0; j < featureDim; j++ {
-			idx := b*featureDim + j
-			result.Data[idx] = (x.Data[idx] - mean) / std
+		variance /= n
+		invStd := 1 / math.Sqrt(variance+eps)
+		for j := 0; j < features; j++ {
+			result.Data[base+j] = (x.Data[base+j] - mean) * invStd
 		}
 	}
 	return result
