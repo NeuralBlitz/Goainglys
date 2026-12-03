@@ -702,7 +702,7 @@ func (sm *SessionManager) runSession(s *TrainingSession) {
 	// Save completed model to registry
 	name := cfg.Name
 	if name == "" {
-		name = fmt.Sprintf("%s-run-%d", cfg.ModelType, sm.seq)
+		name = fmt.Sprintf("%s-%s", cfg.ModelType, s.ID)
 	}
 	params := int64(vocab.Size*preset.EmbedDim +
 		preset.ContextLen*preset.EmbedDim*preset.HiddenDim + preset.HiddenDim +
