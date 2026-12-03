@@ -32,7 +32,7 @@ func NewLearner() *Learner {
 			CurrentFocus:                "general",
 			LearningRate:                0.01,
 		},
-		learningRate:      0.1,
+		learningRate:      0.01,
 		strategies:        make(map[string]*StrategyMetrics),
 		difficultyWeights: make(map[string]float64),
 	}
@@ -77,7 +77,7 @@ func (l *Learner) updateCurrentFocus() {
 	var bestGain float64 = -math.MaxFloat64
 
 	for taskType, gain := range l.state.EffectiveStrategies {
-		if gain > bestGain {
+		if gain > bestGain || (gain == bestGain && (bestType == "" || taskType < bestType)) {
 			bestGain = gain
 			bestType = taskType
 		}
@@ -141,11 +141,10 @@ func (l *Learner) updateDifficultyWeights(history []core.ImprovementCycle) {
 }
 
 func (l *Learner) detectDiminishingReturns(history []core.ImprovementCycle) {
-	if len(history) < 5 {
+	windowSize := 3
+	if len(history) < 2*windowSize {
 		return
 	}
-
-	windowSize := 3
 	recentWindow := history[len(history)-windowSize:]
 	olderWindow := history[len(history)-2*windowSize : len(history)-windowSize]
 
