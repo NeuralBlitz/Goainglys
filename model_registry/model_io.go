@@ -68,7 +68,8 @@ func ExportToRegistry(registryPath string, modelName string, weights map[string]
 	}
 
 	metaFile := filepath.Join(modelDir, "metadata.json")
-	data, _ := json.MarshalIndent(metadata, "", "  ")
+	data, err := json.MarshalIndent(metadata, "", "  ")
+	if err != nil { return err }
 	return os.WriteFile(metaFile, data, 0644)
 }
 
