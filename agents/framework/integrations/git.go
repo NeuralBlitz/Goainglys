@@ -408,6 +408,7 @@ func (t *GitHubTool) doRequest(method, url string, body *strings.Reader) ([]byte
 		return nil, err
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 { return nil, fmt.Errorf("GitHub HTTP status %d", resp.StatusCode) }
 
 	data := make([]byte, 0, 1024)
 	buf := make([]byte, 1024)
