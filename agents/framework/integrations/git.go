@@ -317,6 +317,7 @@ func (t *GitTool) checkout(args map[string]any) (*core.ToolResult, error) {
 		return &core.ToolResult{Content: "Branch name is required", Success: false}, nil
 	}
 
+	if strings.HasPrefix(branch, "-") { return &core.ToolResult{Content:"Invalid branch",Success:false},nil }
 	_, err := t.runGit("checkout", branch)
 	if err != nil {
 		return &core.ToolResult{Content: fmt.Sprintf("Checkout failed: %v", err), Success: false}, nil
