@@ -94,19 +94,22 @@ func (a *AdamW) Step() {
 		if p.Grad == nil || len(p.Grad) == 0 {
 			continue
 		}
+		if len(p.Grad) != len(p.Tensor) {
+			panic("gradient size mismatch")
+		}
 
 		p.Step++
 
 		beta1Pow := math.Pow(a.betas[0], float64(p.Step))
 		beta2Pow := math.Pow(a.betas[1], float64(p.Step))
 
-		lr := a.lr * math.Sqrt(1-beta2Pow) / (1 - beta1Pow)
+		lr := a.lr / (1 - beta1Pow)
 
 		for i := range p.Tensor {
 			grad := float64(p.Grad[i])
 
 			if a.weightDecay > 0 {
-				grad += a.weightDecay * float64(p.Tensor[i])
+				p.Tensor[i] *= float32(1 - a.lr*a.weightDecay)
 			}
 
 			p.ExpAvg[i] = float32(float64(p.ExpAvg[i])*a.betas[0] + (1-a.betas[0])*grad)
@@ -164,13 +167,16 @@ func (a *Adam) Step() {
 		if p.Grad == nil || len(p.Grad) == 0 {
 			continue
 		}
+		if len(p.Grad) != len(p.Tensor) {
+			panic("gradient size mismatch")
+		}
 
 		p.Step++
 
 		beta1Pow := math.Pow(a.betas[0], float64(p.Step))
 		beta2Pow := math.Pow(a.betas[1], float64(p.Step))
 
-		lr := a.lr * math.Sqrt(1-beta2Pow) / (1 - beta1Pow)
+		lr := a.lr / (1 - beta1Pow)
 
 		for i := range p.Tensor {
 			grad := float64(p.Grad[i])
@@ -227,6 +233,9 @@ func (s *SGD) Step() {
 		if p.Grad == nil || len(p.Grad) == 0 {
 			continue
 		}
+		if len(p.Grad) != len(p.Tensor) {
+			panic("gradient size mismatch")
+		}
 
 		for i := range p.Tensor {
 			grad := float64(p.Grad[i])
@@ -281,15 +290,21 @@ func (l *Lion) Step() {
 		if p.Grad == nil || len(p.Grad) == 0 {
 			continue
 		}
+		if len(p.Grad) != len(p.Tensor) {
+			panic("gradient size mismatch")
+		}
 
 		for i := range p.Tensor {
 			grad := float64(p.Grad[i])
 
-			p.ExpAvg[i] = float32(l.betas[0]*float64(p.ExpAvg[i]) + (1-l.betas[0])*grad)
-
-			update := l.lr * float64(p.ExpAvg[i])
-
-			p.Tensor[i] -= float32(update)
+			previous := float64(p.ExpAvg[i])
+			direction := l.betas[0]*previous + (1-l.betas[0])*grad
+			if direction > 0 {
+				p.Tensor[i] -= float32(l.lr)
+			} else if direction < 0 {
+				p.Tensor[i] += float32(l.lr)
+			}
+			p.ExpAvg[i] = float32(l.betas[1]*previous + (1-l.betas[1])*grad)
 		}
 	}
 }
@@ -337,6 +352,9 @@ func (r *RMSprop) Step() {
 	for _, p := range r.parameters {
 		if p.Grad == nil || len(p.Grad) == 0 {
 			continue
+		}
+		if len(p.Grad) != len(p.Tensor) {
+			panic("gradient size mismatch")
 		}
 
 		for i := range p.Tensor {
