@@ -80,24 +80,36 @@ func (ps *PersistentStore) CloseWAL() error {
 func (ps *PersistentStore) WALAppendInsert(id string, vector []float64, metadata map[string]interface{}) error {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
-	ps.seqNum++
-	return ps.writeWALEntry(opInsert, ps.seqNum, id, vector, metadata)
+	seq := ps.seqNum + 1
+	if err := ps.writeWALEntry(opInsert, seq, id, vector, metadata); err != nil {
+		return err
+	}
+	ps.seqNum = seq
+	return nil
 }
 
 // WALAppendUpdate records an update operation
 func (ps *PersistentStore) WALAppendUpdate(id string, vector []float64, metadata map[string]interface{}) error {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
-	ps.seqNum++
-	return ps.writeWALEntry(opUpdate, ps.seqNum, id, vector, metadata)
+	seq := ps.seqNum + 1
+	if err := ps.writeWALEntry(opUpdate, seq, id, vector, metadata); err != nil {
+		return err
+	}
+	ps.seqNum = seq
+	return nil
 }
 
 // WALAppendDelete records a delete operation
 func (ps *PersistentStore) WALAppendDelete(id string) error {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
-	ps.seqNum++
-	return ps.writeWALEntry(opDelete, ps.seqNum, id, nil, nil)
+	seq := ps.seqNum + 1
+	if err := ps.writeWALEntry(opDelete, seq, id, nil, nil); err != nil {
+		return err
+	}
+	ps.seqNum = seq
+	return nil
 }
 
 // writeWALEntry writes a single WAL entry.
