@@ -559,9 +559,9 @@ func (sm *SessionManager) Stop(id string) bool {
 	defer sm.mu.RUnlock()
 	for _, s := range sm.sessions {
 		if s.ID == id {
-			s.mu.RLock()
+			s.mu.Lock()
+			defer s.mu.Unlock()
 			st := s.Status
-			s.mu.RUnlock()
 			if st == StatusTraining || st == StatusQueued {
 				select {
 				case <-s.stop:
