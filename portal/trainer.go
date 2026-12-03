@@ -635,6 +635,10 @@ func (sm *SessionManager) runSession(s *TrainingSession) {
 		totalSteps = 300
 	}
 
+	s.mu.Lock()
+	s.TotalSteps = totalSteps
+	s.mu.Unlock()
+
 	model := newCharLM(vocab.Size, preset.ContextLen, preset.EmbedDim, preset.HiddenDim, lr, preset.FreezeBase)
 
 	// LoRA: warm up base model before freezing
