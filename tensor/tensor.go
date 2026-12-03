@@ -12,14 +12,27 @@ type Tensor struct {
 	ReqGrad bool
 }
 
-func New(shape ...int) *Tensor {
+// tensorSize rejects negative dimensions and integer multiplication overflow.
+// Zero-sized tensors remain supported; a rank-zero shape is a scalar.
+func tensorSize(shape []int) int {
 	size := 1
 	for _, d := range shape {
+		if d < 0 {
+			panic("tensor dimensions must be nonnegative")
+		}
+		if d != 0 && size > int(^uint(0)>>1)/d {
+			panic("tensor shape size overflow")
+		}
 		size *= d
 	}
+	return size
+}
+
+func New(shape ...int) *Tensor {
+	size := tensorSize(shape)
 	return &Tensor{
 		Data:  make([]float64, size),
-		Shape: shape,
+		Shape: append([]int(nil), shape...),
 		Grad:  make([]float64, size),
 	}
 }
@@ -64,10 +77,7 @@ func (t *Tensor) Set(v float64, indices ...int) {
 }
 
 func (t *Tensor) Reshape(shape ...int) *Tensor {
-	newSize := 1
-	for _, d := range shape {
-		newSize *= d
-	}
+	newSize := tensorSize(shape)
 	if newSize != t.Size() {
 		panic("cannot reshape: size mismatch")
 	}
@@ -85,9 +95,13 @@ func (t *Tensor) Transpose() *Tensor {
 		panic("transpose only supports 2D tensors")
 	}
 	result := New(t.Shape[1], t.Shape[0])
+	result.ReqGrad = t.ReqGrad
 	for i := 0; i < t.Shape[0]; i++ {
 		for j := 0; j < t.Shape[1]; j++ {
-			result.Set(t.Get(i, j), j, i)
+			dst := result.Index(j, i)
+			src := t.Index(i, j)
+			result.Data[dst] = t.Data[src]
+			result.Grad[dst] = t.Grad[src]
 		}
 	}
 	return result
@@ -120,6 +134,9 @@ type Param struct {
 }
 
 func NewParam(shape ...int) *Param {
+	if len(shape) == 0 || shape[0] <= 0 {
+		panic("parameter requires a positive leading dimension")
+	}
 	data := New(shape...)
 	data.ReqGrad = true
 	for i := range data.Data {

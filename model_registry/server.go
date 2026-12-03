@@ -71,9 +71,59 @@ func (s *APIServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.getSummary(w, r)
 	default:
 		http.NotFound(w, r)
+	switch r.URL.Path {
+	case "/api/models":
+		switch r.Method {
+		case http.MethodGet:
+			s.listModels(w, r)
+		case http.MethodPost:
+			s.createModel(w, r)
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+		return
+	case "/api/search":
+		if r.Method == http.MethodGet { s.searchModels(w,r); return }
+	case "/api/stages", "/api/stages/":
+		if r.Method == http.MethodGet { s.getByStage(w,r,r.URL.Query().Get("stage")); return }
+	case "/api/summary":
+		if r.Method == http.MethodGet { s.getSummary(w,r); return }
 	}
+	if !strings.HasPrefix(r.URL.Path, "/api/models/") {
+		http.NotFound(w,r)
+		return
+	}
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path,"/api/models/"), "/")
+	for _, segment := range parts {
+		if segment == "" || segment == "." || segment == ".." {
+			http.NotFound(w,r)
+			return
+		}
+	}
+	if len(parts) == 1 {
+		switch r.Method {
+		case http.MethodGet: s.getModel(w,r,parts[0]); return
+		case http.MethodDelete: s.deleteModel(w,r,parts[0]); return
+		}
+	}
+	if len(parts) == 2 && parts[1] == "versions" {
+		switch r.Method {
+		case http.MethodGet: s.listVersions(w,r,parts[0]); return
+		case http.MethodPost: s.registerVersion(w,r,parts[0]); return
+		}
+	}
+	if len(parts) == 3 && parts[1] == "versions" {
+		switch r.Method {
+		case http.MethodGet: s.getVersion(w,r,parts[0],parts[2]); return
+		case http.MethodPut: s.setStage(w,r,parts[0],parts[2]); return
+		}
+	}
+	if len(parts) == 3 && parts[1] == "artifact" && r.Method == http.MethodGet {
+		s.getArtifact(w,r,parts[0],parts[2])
+		return
+	}
+	http.NotFound(w,r)
 }
-
 func (s *APIServer) listModels(w http.ResponseWriter, r *http.Request) {
 	models := s.registry.ListModels()
 	json.NewEncoder(w).Encode(map[string]any{

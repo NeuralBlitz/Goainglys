@@ -70,27 +70,40 @@ func (p *SimpleEmbeddingProvider) GetEmbeddings(texts []string) ([][]float64, er
 }
 
 func CosineSimilarityEmbedding(a, b []float64) float64 {
-	if len(a) != len(b) {
+	if len(a) != len(b) || len(a) == 0 {
 		return 0
 	}
-
-	dot := 0.0
-	normA := 0.0
-	normB := 0.0
-
+	maxA, maxB := 0.0, 0.0
 	for i := range a {
-		dot += a[i] * b[i]
-		normA += a[i] * a[i]
-		normB += b[i] * b[i]
+		if math.IsNaN(a[i]) || math.IsInf(a[i], 0) || math.IsNaN(b[i]) || math.IsInf(b[i], 0) {
+			return 0
+		}
+		if abs := math.Abs(a[i]); abs > maxA {
+			maxA = abs
+		}
+		if abs := math.Abs(b[i]); abs > maxB {
+			maxB = abs
+		}
 	}
-
-	if normA == 0 || normB == 0 {
+	if maxA == 0 || maxB == 0 {
 		return 0
 	}
-
-	return dot / (math.Sqrt(normA) * math.Sqrt(normB))
+	dot, normA, normB := 0.0, 0.0, 0.0
+	for i := range a {
+		ai, bi := a[i]/maxA, b[i]/maxB
+		dot += ai * bi
+		normA += ai * ai
+		normB += bi * bi
+	}
+	score := dot / (math.Sqrt(normA) * math.Sqrt(normB))
+	if score > 1 {
+		return 1
+	}
+	if score < -1 {
+		return -1
+	}
+	return score
 }
-
 func SemanticSimilarity(reference, candidate string, provider EmbeddingProvider) (float64, error) {
 	refEmb, err := provider.GetEmbedding(reference)
 	if err != nil {
@@ -184,10 +197,17 @@ type ResponseTimeMetrics struct {
 	TimePerToken      float64
 }
 
+func sanitizedLatency(value float64) float64 {
+	if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
+		return 0
+	}
+	return value
+}
+
 func CalculateResponseTimeMetrics(totalTime float64, numTokens int) ResponseTimeMetrics {
-	if numTokens == 0 {
+	if numTokens <= 0 || totalTime <= 0 || math.IsNaN(totalTime) || math.IsInf(totalTime,0) {
 		return ResponseTimeMetrics{
-			TotalLatency:    totalTime,
+			TotalLatency:    sanitizedLatency(totalTime),
 			TokensPerSecond: 0,
 			TimePerToken:    0,
 		}
@@ -240,9 +260,14 @@ func CalculateNDCG(retrieved []string, relevance []int, k int) float64 {
 		return 0
 	}
 
+	// Relevance may contain fewer judgments than retrieved documents.
+	// Do not index beyond the available ground-truth labels.
 	actualK := k
 	if actualK > len(retrieved) {
 		actualK = len(retrieved)
+	}
+	if actualK > len(relevance) {
+		actualK = len(relevance)
 	}
 
 	dcg := 0.0

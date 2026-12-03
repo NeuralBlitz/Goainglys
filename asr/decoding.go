@@ -172,27 +172,31 @@ func CTCGreedyDecode(probs [][]float64, blank int) []int {
 	result := make([]int, 0)
 	prevToken := -1
 
-	for t := 0; t < len(probs); t++ {
+	for _, frame := range probs {
 		maxProb := 0.0
-		maxIdx := 0
-
-		for i, p := range probs[t] {
+		maxIdx := -1
+		for i, p := range frame {
+			if math.IsNaN(p) || math.IsInf(p, 0) || p <= 0 {
+				continue
+			}
 			if p > maxProb {
 				maxProb = p
 				maxIdx = i
 			}
 		}
-
+		// An empty or invalid frame is treated as a blank separator,
+		// not as an invented token with index zero.
+		if maxIdx < 0 {
+			prevToken = -1
+			continue
+		}
 		if maxIdx != blank && maxIdx != prevToken {
 			result = append(result, maxIdx)
 		}
-
 		prevToken = maxIdx
 	}
-
 	return result
 }
-
 type StreamingConfig struct {
 	ContextSize      int
 	MinConfidence    float64
@@ -223,8 +227,25 @@ func NewStreamingASR(decoder *BeamSearchDecoder) *StreamingASR {
 	}
 }
 
+const maxStreamingSamples = 16000 * 2 // 2 seconds at 16 kHz
+
 func (s *StreamingASR) ProcessChunk(audioChunk []float64) ([]int, bool) {
-	s.Buffer = append(s.Buffer, audioChunk...)
+	if s.Decoder == nil || s.Decoder.VocabSize <= 0 {
+		return nil, false
+	}
+	if s.Config == nil {
+		s.Config = NewStreamingConfig()
+	}
+	if len(audioChunk) >= maxStreamingSamples {
+		s.Buffer = append(s.Buffer[:0], audioChunk[len(audioChunk)-maxStreamingSamples:]...)
+	} else {
+		overflow := len(s.Buffer) + len(audioChunk) - maxStreamingSamples
+		if overflow > 0 {
+			copy(s.Buffer, s.Buffer[overflow:])
+			s.Buffer = s.Buffer[:len(s.Buffer)-overflow]
+		}
+		s.Buffer = append(s.Buffer, audioChunk...)
+	}
 
 	if len(s.Buffer) < 400 {
 		return nil, false
@@ -237,8 +258,12 @@ func (s *StreamingASR) ProcessChunk(audioChunk []float64) ([]int, bool) {
 		s.Context = append(s.Context, features)
 	}
 
-	if len(s.Context) > s.Config.ContextSize {
-		s.Context = s.Context[len(s.Context)-s.Config.ContextSize:]
+	contextLimit := s.Config.ContextSize
+	if contextLimit < 1 {
+		contextLimit = 1
+	}
+	if len(s.Context) > contextLimit {
+		s.Context = s.Context[len(s.Context)-contextLimit:]
 	}
 
 	probs := make([][]float64, len(s.Context))
