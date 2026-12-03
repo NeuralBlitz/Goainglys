@@ -19,53 +19,59 @@ func NewAPIServer(registry *ModelRegistry) *APIServer {
 
 func (s *APIServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
-
-	switch {
-	case r.Method == http.MethodGet && r.URL.Path == "/api/models":
-		s.listModels(w, r)
-	case r.Method == http.MethodPost && r.URL.Path == "/api/models":
-		s.createModel(w, r)
-	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/models/"):
-		id := strings.TrimPrefix(r.URL.Path, "/api/models/")
-		s.getModel(w, r, id)
-	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/models/"):
-		id := strings.TrimPrefix(r.URL.Path, "/api/models/")
-		s.deleteModel(w, r, id)
-	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/models/") && strings.Contains(r.URL.Path, "/versions"):
-		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/models/"), "/versions")
-		modelID := parts[0]
-		s.listVersions(w, r, modelID)
-	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/models/") && strings.Contains(r.URL.Path, "/versions"):
-		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/models/"), "/versions")
-		modelID := parts[0]
-		s.registerVersion(w, r, modelID)
-	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/models/") && strings.Contains(r.URL.Path, "/versions/"):
-		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/models/"), "/versions/")
-		modelID := parts[0]
-		versionID := parts[1]
-		s.getVersion(w, r, modelID, versionID)
-	case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/api/models/") && strings.Contains(r.URL.Path, "/versions/"):
-		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/models/"), "/versions/")
-		modelID := parts[0]
-		versionID := parts[1]
-		s.setStage(w, r, modelID, versionID)
-	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/models/") && strings.Contains(r.URL.Path, "/artifact"):
-		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/models/"), "/artifact")
-		modelID := parts[0]
-		versionID := strings.TrimPrefix(parts[1], "/")
-		s.getArtifact(w, r, modelID, versionID)
-	case r.Method == http.MethodGet && r.URL.Path == "/api/search":
-		s.searchModels(w, r)
-	case r.Method == http.MethodGet && r.URL.Path == "/api/stages/":
-		stage := r.URL.Query().Get("stage")
-		s.getByStage(w, r, stage)
-	case r.Method == http.MethodGet && r.URL.Path == "/api/summary":
-		s.getSummary(w, r)
-	default:
-		http.NotFound(w, r)
+	switch r.URL.Path {
+	case "/api/models":
+		switch r.Method {
+		case http.MethodGet:
+			s.listModels(w, r)
+		case http.MethodPost:
+			s.createModel(w, r)
+		default:
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		}
+		return
+	case "/api/search":
+		if r.Method == http.MethodGet { s.searchModels(w,r); return }
+	case "/api/stages", "/api/stages/":
+		if r.Method == http.MethodGet { s.getByStage(w,r,r.URL.Query().Get("stage")); return }
+	case "/api/summary":
+		if r.Method == http.MethodGet { s.getSummary(w,r); return }
 	}
+	if !strings.HasPrefix(r.URL.Path, "/api/models/") {
+		http.NotFound(w,r)
+		return
+	}
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path,"/api/models/"), "/")
+	for _, segment := range parts {
+		if segment == "" || segment == "." || segment == ".." {
+			http.NotFound(w,r)
+			return
+		}
+	}
+	if len(parts) == 1 {
+		switch r.Method {
+		case http.MethodGet: s.getModel(w,r,parts[0]); return
+		case http.MethodDelete: s.deleteModel(w,r,parts[0]); return
+		}
+	}
+	if len(parts) == 2 && parts[1] == "versions" {
+		switch r.Method {
+		case http.MethodGet: s.listVersions(w,r,parts[0]); return
+		case http.MethodPost: s.registerVersion(w,r,parts[0]); return
+		}
+	}
+	if len(parts) == 3 && parts[1] == "versions" {
+		switch r.Method {
+		case http.MethodGet: s.getVersion(w,r,parts[0],parts[2]); return
+		case http.MethodPut: s.setStage(w,r,parts[0],parts[2]); return
+		}
+	}
+	if len(parts) == 3 && parts[1] == "artifact" && r.Method == http.MethodGet {
+		s.getArtifact(w,r,parts[0],parts[2])
+		return
+	}
+	http.NotFound(w,r)
 }
-
 func (s *APIServer) listModels(w http.ResponseWriter, r *http.Request) {
 	models := s.registry.ListModels()
 	json.NewEncoder(w).Encode(map[string]any{
