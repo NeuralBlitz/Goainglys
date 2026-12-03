@@ -82,7 +82,7 @@ func TestVectorDBRejectsUnsafeMetadataAndNonfiniteVectors(t *testing.T) {
 	pointer := 4
 	cases := []struct {
 		name string
-		vec []float64
+		vec  []float64
 		meta map[string]interface{}
 	}{
 		{"pointer metadata", []float64{1, 2}, map[string]interface{}{"value": &pointer}},
