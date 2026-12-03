@@ -29,7 +29,7 @@ func TestReshapePreservesGradientRequirementAndStorage(t *testing.T) {
 func TestIndexRejectsOutOfBoundsCoordinates(t *testing.T) {
 	x := New(2, 3)
 	testCases := []struct {
-		name string
+		name    string
 		indices []int
 	}{
 		{"row too large but flat index valid", []int{2, 0}},
