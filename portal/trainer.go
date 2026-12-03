@@ -512,12 +512,29 @@ type TrainingSession struct {
 	stop chan struct{}
 }
 
-func (s *TrainingSession) snapshot() TrainingSession {
+type SessionSnapshot struct {
+	ID string `json:"id"`
+	Config SessionConfig `json:"config"`
+	Status SessionStatus `json:"status"`
+	Progress float64 `json:"progress"`
+	CurrentStep int `json:"current_step"`
+	TotalSteps int `json:"total_steps"`
+	BestLoss float64 `json:"best_loss"`
+	FinalAcc float64 `json:"final_accuracy"`
+	Metrics []SessionMetric `json:"metrics"`
+	StartedAt time.Time `json:"started_at"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
+	SavedModel string `json:"saved_model,omitempty"`
+}
+
+func (s *TrainingSession) snapshot() SessionSnapshot {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	cp := *s
-	cp.Metrics = make([]SessionMetric, len(s.Metrics))
-	copy(cp.Metrics, s.Metrics)
+	cp := SessionSnapshot{ID:s.ID, Config:s.Config, Status:s.Status, Progress:s.Progress, CurrentStep:s.CurrentStep, TotalSteps:s.TotalSteps, BestLoss:s.BestLoss, FinalAcc:s.FinalAcc, Metrics:append([]SessionMetric{}, s.Metrics...), StartedAt:s.StartedAt, SavedModel:s.SavedModel}
+	if s.CompletedAt != nil {
+		t := *s.CompletedAt
+		cp.CompletedAt = &t
+	}
 	return cp
 }
 
@@ -575,12 +592,12 @@ func (sm *SessionManager) Stop(id string) bool {
 	return false
 }
 
-func (sm *SessionManager) List() []TrainingSession {
+func (sm *SessionManager) List() []SessionSnapshot {
 	sm.mu.RLock()
 	ptrs := make([]*TrainingSession, len(sm.sessions))
 	copy(ptrs, sm.sessions)
 	sm.mu.RUnlock()
-	out := make([]TrainingSession, len(ptrs))
+	out := make([]SessionSnapshot, len(ptrs))
 	for i, p := range ptrs {
 		out[i] = p.snapshot()
 	}
