@@ -20,6 +20,9 @@ type QuantizationConfig struct {
 // NewQuantizationConfig creates a new quantization config
 func NewQuantizationConfig(bits int, symmetric bool, perChannel bool) *QuantizationConfig {
 	var qmin, qmax float32
+	if bits < 2 || bits > 16 {
+		panic("quantization bits must be between 2 and 16")
+	}
 	if symmetric {
 		shift := bits - 1
 		qmin = -float32(int(1)<<shift) + 1
@@ -44,8 +47,17 @@ var ErrEmptyTensor = errors.New("cannot quantize empty tensor")
 
 // QuantizeTensor quantizes a tensor to lower precision
 func QuantizeTensor(t *Tensor, config *QuantizationConfig) (*Tensor, error) {
-	if t.Data == nil || len(t.Data) == 0 {
+	if t == nil || t.Data == nil || len(t.Data) == 0 {
 		return nil, ErrEmptyTensor
+	}
+
+	if config == nil || config.QuantMax <= config.QuantMin {
+		return nil, errors.New("invalid quantization config")
+	}
+	for _, v := range t.Data {
+		if math.IsNaN(float64(v)) || math.IsInf(float64(v), 0) {
+			return nil, errors.New("non-finite tensor value")
+		}
 	}
 
 	// Calculate scale and zero point
@@ -86,6 +98,11 @@ func QuantizeTensor(t *Tensor, config *QuantizationConfig) (*Tensor, error) {
 		zeroPoint = []int32{zp}
 	}
 
+	for _, s := range scale {
+		if s <= 0 || math.IsNaN(float64(s)) || math.IsInf(float64(s), 0) {
+			return nil, errors.New("invalid quantization scale")
+		}
+	}
 	config.Scale = scale
 	config.ZeroPoint = zeroPoint
 	config.IsQuantized = true
@@ -103,7 +120,7 @@ func QuantizeTensor(t *Tensor, config *QuantizationConfig) (*Tensor, error) {
 			zp := zeroPoint[c]
 
 			for i := startIdx; i < endIdx; i++ {
-				q := float32(zp) + t.Data[i]/s
+				q := float32(math.Round(float64(zp) + float64(t.Data[i])/float64(s)))
 				// Clamp to quantized range
 				if q < config.QuantMin {
 					q = config.QuantMin
@@ -117,7 +134,7 @@ func QuantizeTensor(t *Tensor, config *QuantizationConfig) (*Tensor, error) {
 		s := scale[0]
 		zp := zeroPoint[0]
 		for i := 0; i < len(t.Data); i++ {
-			q := float32(zp) + t.Data[i]/s
+			q := float32(math.Round(float64(zp) + float64(t.Data[i])/float64(s)))
 			// Clamp to quantized range
 			if q < config.QuantMin {
 				q = config.QuantMin
@@ -203,11 +220,14 @@ func calcScaleAndZP(minVal, maxVal, qmin, qmax float32, symmetric bool) (float32
 		return scale, 0
 	} else {
 		// Asymmetric quantization
+		minVal = float32(math.Min(float64(minVal), 0))
+		maxVal = float32(math.Max(float64(maxVal), 0))
 		if maxVal == minVal {
-			return 1.0, int32(qmin)
+			return 1, 0
 		}
-		scale := (maxVal - minVal) / (qmax - qmin)
-		zeroPoint := qmin - minVal/scale
+		scale := float32((float64(maxVal) - float64(minVal)) / float64(qmax-qmin))
+		zeroPoint := math.Round(float64(qmin) - float64(minVal)/float64(scale))
+		zeroPoint = math.Max(float64(qmin), math.Min(float64(qmax), zeroPoint))
 		return scale, int32(zeroPoint)
 	}
 }
