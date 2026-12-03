@@ -24,6 +24,9 @@ type Diffusion struct {
 
 // NewDDPM creates a new DDPM diffusion model
 func NewDDPM(config DDPMConfig) *Diffusion {
+	if config.Timesteps < 1 || config.ModelDim < 1 || !(config.BetaStart > 0 && config.BetaStart <= config.BetaEnd && config.BetaEnd < 1) {
+		panic("invalid DDPM configuration")
+	}
 	// Linear beta schedule
 	beta := make([]float64, config.Timesteps)
 	alphaBar := make([]float64, config.Timesteps)
