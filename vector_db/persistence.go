@@ -22,9 +22,9 @@ const (
 
 	// These limits bound memory usage when replaying untrusted or corrupt WAL
 	// length fields. They are also enforced before appending new records.
-	maxWALIDBytes       = 1 << 20
+	maxWALIDBytes        = 1 << 20
 	maxWALVectorElements = 1 << 20
-	maxWALMetadataBytes = 16 << 20
+	maxWALMetadataBytes  = 16 << 20
 )
 
 // PersistentStore manages WAL and snapshots for VectorDB
@@ -424,56 +424,125 @@ func writeEntryToWriter(w *bufio.Writer, op byte, seq uint64, id string, vector 
 }
 
 // SaveSnapshot writes a full snapshot of the database
+// SaveSnapshot writes a fully validated snapshot to a temporary file,
+// flushes and syncs it, and only then atomically publishes the final filename.
+// Callers must synchronize access to db.vectors and db.metadata while this
+// method runs; the current VectorDB Snapshot method provides that coordination
+// only when the DB-level locking upgrade has been merged.
 func (ps *PersistentStore) SaveSnapshot(db *VectorDB) (string, error) {
 	ps.mu.Lock()
 	defer ps.mu.Unlock()
 
-	timestamp := time.Now().Unix()
-	snapFile := filepath.Join(ps.snapDir, fmt.Sprintf("snapshot_%d_%d.bin", timestamp, ps.seqNum))
-
-	f, err := os.Create(snapFile)
-	if err != nil {
-		return "", fmt.Errorf("create snapshot: %w", err)
+	if db.dimension <= 0 || db.dimension > maxWALVectorElements {
+		return "", fmt.Errorf("invalid snapshot dimension %d", db.dimension)
 	}
-	defer f.Close()
-
-	w := bufio.NewWriterSize(f, 256*1024)
-
-	// Header: magic + version + dimension + metric + seqNum + count
-	magic := []byte("VDBS")
-	w.Write(magic)
-	binary.Write(w, binary.LittleEndian, uint32(1)) // version
-	binary.Write(w, binary.LittleEndian, uint32(db.dimension))
-	binary.Write(w, binary.LittleEndian, uint32(db.metric))
-	binary.Write(w, binary.LittleEndian, ps.seqNum)
-	binary.Write(w, binary.LittleEndian, uint32(len(db.vectors)))
-
-	// Write each vector
+	if len(db.vectors) > (1 << 20) {
+		return "", fmt.Errorf("snapshot has too many records")
+	}
+	// Validate all input before creating any snapshot file. Account for
+	// the complete serialized size so a write cannot exceed the read limit.
+	estimatedBytes := int64(4 + 4 + 4 + 4 + 8 + 4)
 	for id, vec := range db.vectors {
-		idBytes := []byte(id)
-		binary.Write(w, binary.LittleEndian, uint32(len(idBytes)))
-		w.Write(idBytes)
-
-		for _, v := range vec {
-			binary.Write(w, binary.LittleEndian, v)
+		if len(id) == 0 || len(id) > maxWALIDBytes {
+			return "", fmt.Errorf("invalid snapshot ID length for %q", id)
 		}
-
+		if len(vec) != db.dimension {
+			return "", fmt.Errorf("snapshot vector %q dimension mismatch", id)
+		}
+		for _, value := range vec {
+			if math.IsNaN(value) || math.IsInf(value, 0) {
+				return "", fmt.Errorf("snapshot vector %q contains nonfinite values", id)
+			}
+		}
 		meta := db.metadata[id]
+		if err := validateWALMetadata(meta); err != nil {
+			return "", fmt.Errorf("snapshot metadata for %q: %w", id, err)
+		}
 		metaBytes := serializeMetadata(meta)
-		binary.Write(w, binary.LittleEndian, uint32(len(metaBytes)))
-		if len(metaBytes) > 0 {
-			w.Write(metaBytes)
+		estimatedBytes += int64(4 + len(id) + 8*len(vec) + 4 + len(metaBytes))
+		if estimatedBytes > maxSnapshotFileBytes {
+			return "", fmt.Errorf("snapshot exceeds maximum size of %d bytes", maxSnapshotFileBytes)
 		}
 	}
 
-	if err := w.Flush(); err != nil {
-		return "", err
+	snapshotPath := filepath.Join(ps.snapDir, fmt.Sprintf("snapshot_%d_%d.bin", time.Now().Unix(), ps.seqNum))
+	tmp, err := os.CreateTemp(ps.snapDir, ".snapshot-*.tmp")
+	if err != nil {
+		return "", fmt.Errorf("create temporary snapshot: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+	defer tmp.Close()
+	w := bufio.NewWriterSize(tmp, 256*1024)
+	write := func(value interface{}) error {
+		return binary.Write(w, binary.LittleEndian, value)
 	}
 
-	return snapFile, nil
+	if _, err := w.WriteString("VDBS"); err != nil {
+		return "", fmt.Errorf("write snapshot magic: %w", err)
+	}
+	for _, value := range []uint32{1, uint32(db.dimension), uint32(db.metric)} {
+		if err := write(value); err != nil {
+			return "", fmt.Errorf("write snapshot header: %w", err)
+		}
+	}
+	if err := write(ps.seqNum); err != nil {
+		return "", fmt.Errorf("write snapshot sequence: %w", err)
+	}
+	if err := write(uint32(len(db.vectors))); err != nil {
+		return "", fmt.Errorf("write snapshot count: %w", err)
+	}
+	for id, vec := range db.vectors {
+		if err := write(uint32(len(id))); err != nil {
+			return "", fmt.Errorf("write snapshot ID length: %w", err)
+		}
+		if _, err := w.WriteString(id); err != nil {
+			return "", fmt.Errorf("write snapshot ID: %w", err)
+		}
+		for _, value := range vec {
+			if err := write(value); err != nil {
+				return "", fmt.Errorf("write snapshot vector: %w", err)
+			}
+		}
+		metaBytes := serializeMetadata(db.metadata[id])
+		if err := write(uint32(len(metaBytes))); err != nil {
+			return "", fmt.Errorf("write snapshot metadata length: %w", err)
+		}
+		if _, err := w.Write(metaBytes); err != nil {
+			return "", fmt.Errorf("write snapshot metadata: %w", err)
+		}
+	}
+	if err := w.Flush(); err != nil {
+		return "", fmt.Errorf("flush snapshot: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		return "", fmt.Errorf("sync snapshot: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return "", fmt.Errorf("close snapshot: %w", err)
+	}
+	if err := os.Rename(tmp.Name(), snapshotPath); err != nil {
+		return "", fmt.Errorf("publish snapshot: %w", err)
+	}
+	dir, err := os.Open(ps.snapDir)
+	if err != nil {
+		return "", fmt.Errorf("open snapshot directory for sync: %w", err)
+	}
+	defer dir.Close()
+	if err := dir.Sync(); err != nil {
+		return "", fmt.Errorf("sync snapshot directory: %w", err)
+	}
+	return snapshotPath, nil
 }
 
-// LoadSnapshot loads a snapshot file and populates the VectorDB
+// maxSnapshotFileBytes limits the aggregate snapshot file size, while the
+// WAL field limits bound per-record allocations. Existing larger snapshots
+// require an explicitly reviewed migration before they can be recovered.
+const maxSnapshotFileBytes int64 = 512 << 20
+
+// LoadSnapshot fully validates a version-1 snapshot before publishing any
+// records into db. A malformed or truncated snapshot leaves the live DB and
+// the store sequence untouched. This validates file integrity structurally;
+// version 1 does not contain a checksum or authenticated record framing.
 func (ps *PersistentStore) LoadSnapshot(db *VectorDB, path string) (uint64, error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -481,12 +550,17 @@ func (ps *PersistentStore) LoadSnapshot(db *VectorDB, path string) (uint64, erro
 	}
 	defer f.Close()
 
+	info, err := f.Stat()
+	if err != nil {
+		return 0, fmt.Errorf("stat snapshot: %w", err)
+	}
+	if info.Size() > maxSnapshotFileBytes {
+		return 0, fmt.Errorf("snapshot exceeds maximum size of %d bytes", maxSnapshotFileBytes)
+	}
 	r := bufio.NewReaderSize(f, 256*1024)
-
-	// Read header
 	magic := make([]byte, 4)
 	if _, err := io.ReadFull(r, magic); err != nil {
-		return 0, err
+		return 0, fmt.Errorf("snapshot magic: %w", err)
 	}
 	if string(magic) != "VDBS" {
 		return 0, fmt.Errorf("invalid snapshot magic")
@@ -494,84 +568,101 @@ func (ps *PersistentStore) LoadSnapshot(db *VectorDB, path string) (uint64, erro
 
 	var version, dim, metric, count uint32
 	var seqNum uint64
-	binary.Read(r, binary.LittleEndian, &version)
-	binary.Read(r, binary.LittleEndian, &dim)
-	binary.Read(r, binary.LittleEndian, &metric)
-	binary.Read(r, binary.LittleEndian, &seqNum)
-	binary.Read(r, binary.LittleEndian, &count)
-
-	if int(dim) != db.dimension {
-		return 0, fmt.Errorf("dimension mismatch: snapshot=%d, db=%d", dim, db.dimension)
+	if err := binary.Read(r, binary.LittleEndian, &version); err != nil {
+		return 0, fmt.Errorf("snapshot version: %w", err)
+	}
+	if version != 1 {
+		return 0, fmt.Errorf("unsupported snapshot version %d", version)
+	}
+	if err := binary.Read(r, binary.LittleEndian, &dim); err != nil {
+		return 0, fmt.Errorf("snapshot dimension: %w", err)
+	}
+	if dim == 0 || dim > maxWALVectorElements || int(dim) != db.dimension {
+		return 0, fmt.Errorf("snapshot dimension %d incompatible with database dimension %d", dim, db.dimension)
+	}
+	if err := binary.Read(r, binary.LittleEndian, &metric); err != nil {
+		return 0, fmt.Errorf("snapshot metric: %w", err)
+	}
+	if metric != uint32(db.metric) {
+		return 0, fmt.Errorf("snapshot metric %d incompatible with database metric %d", metric, db.metric)
+	}
+	if err := binary.Read(r, binary.LittleEndian, &seqNum); err != nil {
+		return 0, fmt.Errorf("snapshot sequence: %w", err)
+	}
+	if err := binary.Read(r, binary.LittleEndian, &count); err != nil {
+		return 0, fmt.Errorf("snapshot count: %w", err)
+	}
+	// Every record requires an ID length, an ID byte, at least one vector
+	// float64, and a metadata length. Cap count before allocating maps.
+	const minRecordBytes = 4 + 1 + 8 + 4
+	if int64(count) > info.Size()/minRecordBytes {
+		return 0, fmt.Errorf("snapshot record count exceeds file size")
 	}
 
-	// Read vectors
+	newVectors := make(map[string][]float64)
+	newMetadata := make(map[string]map[string]interface{})
 	for i := uint32(0); i < count; i++ {
 		var idLen uint32
-		binary.Read(r, binary.LittleEndian, &idLen)
-		idBytes := make([]byte, idLen)
-		io.ReadFull(r, idBytes)
+		if err := binary.Read(r, binary.LittleEndian, &idLen); err != nil {
+			return 0, fmt.Errorf("snapshot record %d ID length: %w", i, err)
+		}
+		if idLen == 0 || idLen > maxWALIDBytes {
+			return 0, fmt.Errorf("snapshot record %d invalid ID length %d", i, idLen)
+		}
+		idBytes := make([]byte, int(idLen))
+		if _, err := io.ReadFull(r, idBytes); err != nil {
+			return 0, fmt.Errorf("snapshot record %d ID: %w", i, err)
+		}
 		id := string(idBytes)
-
-		vec := make([]float64, dim)
-		for j := range vec {
-			binary.Read(r, binary.LittleEndian, &vec[j])
+		if _, exists := newVectors[id]; exists {
+			return 0, fmt.Errorf("snapshot contains duplicate ID %q", id)
 		}
-
+		vector := make([]float64, int(dim))
+		for j := range vector {
+			if err := binary.Read(r, binary.LittleEndian, &vector[j]); err != nil {
+				return 0, fmt.Errorf("snapshot record %d vector element %d: %w", i, j, err)
+			}
+			if math.IsNaN(vector[j]) || math.IsInf(vector[j], 0) {
+				return 0, fmt.Errorf("snapshot record %d has nonfinite vector value", i)
+			}
+		}
 		var metaLen uint32
-		binary.Read(r, binary.LittleEndian, &metaLen)
-		var meta map[string]interface{}
+		if err := binary.Read(r, binary.LittleEndian, &metaLen); err != nil {
+			return 0, fmt.Errorf("snapshot record %d metadata length: %w", i, err)
+		}
+		if metaLen > maxWALMetadataBytes {
+			return 0, fmt.Errorf("snapshot record %d metadata too large: %d", i, metaLen)
+		}
 		if metaLen > 0 {
-			metaBytes := make([]byte, metaLen)
-			io.ReadFull(r, metaBytes)
-			meta = deserializeMetadata(metaBytes)
+			data := make([]byte, int(metaLen))
+			if _, err := io.ReadFull(r, data); err != nil {
+				return 0, fmt.Errorf("snapshot record %d metadata: %w", i, err)
+			}
+			if !validWALMetadataEncoding(data) {
+				return 0, fmt.Errorf("snapshot record %d has invalid metadata encoding", i)
+			}
+			newMetadata[id] = deserializeMetadata(data)
 		}
-
-		db.vectors[id] = vec
-		if meta != nil {
-			db.metadata[id] = meta
-		}
-		db.index.Add(id, vec)
+		newVectors[id] = vector
 	}
 
+	if _, err := r.ReadByte(); err == nil {
+		return 0, fmt.Errorf("snapshot contains unexpected trailing data")
+	} else if err != io.EOF {
+		return 0, fmt.Errorf("snapshot trailing read: %w", err)
+	}
+
+	// Build the replacement index without mutating the live DB. Only after
+	// every record is validated is the new state made visible.
+	newIndex := NewHNSWIndex(db.dimension, db.metric)
+	for id, vector := range newVectors {
+		newIndex.Add(id, vector)
+	}
+	db.vectors = newVectors
+	db.metadata = newMetadata
+	db.index = newIndex
 	ps.seqNum = seqNum
 	return seqNum, nil
-}
-
-// FindLatestSnapshot returns the path of the most recent snapshot
-func (ps *PersistentStore) FindLatestSnapshot() (string, uint64, error) {
-	entries, err := os.ReadDir(ps.snapDir)
-	if err != nil {
-		return "", 0, err
-	}
-
-	var bestPath string
-	var bestSeq uint64
-
-	for _, e := range entries {
-		if e.IsDir() {
-			continue
-		}
-		name := e.Name()
-		if !strings.HasPrefix(name, "snapshot_") || !strings.HasSuffix(name, ".bin") {
-			continue
-		}
-		// snapshot_{timestamp}_{seqnum}.bin
-		trimmed := strings.TrimPrefix(name, "snapshot_")
-		trimmed = strings.TrimSuffix(trimmed, ".bin")
-		parts := strings.SplitN(trimmed, "_", 2)
-		if len(parts) != 2 {
-			continue
-		}
-		seq, err := strconv.ParseUint(parts[1], 10, 64)
-		if err != nil {
-			continue
-		}
-		if seq >= bestSeq {
-			bestSeq = seq
-			bestPath = filepath.Join(ps.snapDir, name)
-		}
-	}
-	return bestPath, bestSeq, nil
 }
 
 // Recover restores the database from the latest snapshot + WAL replay
@@ -583,8 +674,12 @@ func Recover(db *VectorDB, store *PersistentStore) error {
 	}
 
 	if snapPath != "" {
-		if _, err := store.LoadSnapshot(db, snapPath); err != nil {
+		loadedSeq, err := store.LoadSnapshot(db, snapPath)
+		if err != nil {
 			return fmt.Errorf("load snapshot: %w", err)
+		}
+		if loadedSeq != snapSeq {
+			return fmt.Errorf("snapshot filename sequence %d differs from header sequence %d", snapSeq, loadedSeq)
 		}
 	}
 

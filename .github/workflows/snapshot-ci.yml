@@ -1,0 +1,43 @@
+name: Snapshot recovery correctness
+
+on:
+  push:
+    paths:
+      - "vector_db/**"
+      - "go.mod"
+      - ".github/workflows/snapshot-ci.yml"
+  pull_request:
+    paths:
+      - "vector_db/**"
+      - "go.mod"
+      - ".github/workflows/snapshot-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  snapshot-validation:
+    name: Go snapshot tests, race detector and vet
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify changed Go files are formatted
+        run: |
+          output=$(gofmt -l vector_db/persistence.go vector_db/snapshot_validation_test.go vector_db/snapshot_publish_test.go)
+          if [ -n "$output" ]; then
+            echo "Unformatted Go files:"
+            echo "$output"
+            exit 1
+          fi
+      - name: Snapshot regression tests
+        run: go test -race -count=1 ./vector_db -run 'Test(LoadSnapshot|SaveSnapshot)'
+      - name: All vector database tests
+        run: go test -count=1 ./vector_db
+      - name: Static analysis
+        run: go vet ./vector_db
