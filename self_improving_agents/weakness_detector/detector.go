@@ -3,6 +3,7 @@ package weakness_detector
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 
 	"self_improving_agents/core"
@@ -79,6 +80,7 @@ func (d *Detector) Detect(agent core.AgentInterface, task string, validationSetS
 		})
 	}
 
+	sort.Slice(weaknesses, func(i, j int) bool { return weaknesses[i].ID < weaknesses[j].ID })
 	return weaknesses, nil
 }
 
@@ -164,7 +166,10 @@ func (d *Detector) getExamples(taskType string, n int) []string {
 }
 
 func (d *Detector) AnalyzePerformanceTrend(windowSize int) (improving bool, trend float64) {
-	if len(d.errorLog) < windowSize*2 {
+	if windowSize <= 0 {
+		return false, 0
+	}
+	if windowSize > len(d.errorLog)/2 {
 		return true, 0.0
 	}
 	recent := d.errorLog[len(d.errorLog)-windowSize:]
