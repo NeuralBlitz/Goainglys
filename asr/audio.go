@@ -95,6 +95,7 @@ func LoadWAV(filename string) (*Audio, error) {
 }
 // SaveWAV saves audio to a WAV file
 func (a *Audio) SaveWAV(filename string) error {
+	for _, sample := range a.Samples { if math.IsNaN(sample) || math.IsInf(sample,0) { return fmt.Errorf("nonfinite PCM sample") } }
 	f, err := os.Create(filename)
 	if err != nil {
 		return err
