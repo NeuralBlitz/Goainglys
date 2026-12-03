@@ -83,6 +83,23 @@ func ScaledDotProductAttention(query, key, value *Tensor, mask *Tensor, scale fl
 	}
 
 	attnWeights := Softmax(scores, 1)
+	if mask != nil {
+		for i := 0; i < seqLen; i++ {
+			sum := float32(0)
+			for j := 0; j < seqLen; j++ {
+				idx := i*seqLen + j
+				if mask.Data[idx] == 0 {
+					attnWeights.Data[idx] = 0
+				}
+				sum += attnWeights.Data[idx]
+			}
+			if sum > 0 {
+				for j := 0; j < seqLen; j++ {
+					attnWeights.Data[i*seqLen+j] /= sum
+				}
+			}
+		}
+	}
 
 	out := NewTensor(seqLen, headDim)
 	for i := 0; i < seqLen; i++ {
@@ -214,36 +231,37 @@ func MaskedFill(t *Tensor, mask *Tensor, value float32) *Tensor {
 }
 
 func CrossEntropyLoss(logits, targets *Tensor, ignoreIndex int) float32 {
-	if len(logits.Shape) != 2 || len(targets.Shape) != 1 {
-		panic("cross entropy requires 2D logits and 1D targets")
+	if len(logits.Shape) != 2 || len(targets.Shape) != 1 || logits.Shape[0] != targets.Shape[0] || logits.Shape[1] <= 0 {
+		panic("cross entropy requires [batch, classes] logits and [batch] targets")
 	}
-	batchSize := logits.Shape[0]
-	seqLen := logits.Shape[1]
-	loss := float32(0)
+	classes := logits.Shape[1]
+	loss := 0.0
 	count := 0
-	for i := 0; i < batchSize; i++ {
-		for j := 0; j < seqLen; j++ {
-			target := int(targets.Data[i*seqLen+j])
-			if target == ignoreIndex {
-				continue
-			}
-			maxLogit := float32(-math.MaxFloat32)
-			for k := 0; k < logits.Shape[1]; k++ {
-				if logits.Data[i*seqLen+k] > maxLogit {
-					maxLogit = logits.Data[i*seqLen+k]
-				}
-			}
-			sum := float32(0)
-			for k := 0; k < logits.Shape[1]; k++ {
-				sum += float32(math.Exp(float64(logits.Data[i*seqLen+k] - maxLogit)))
-			}
-			logProb := float64(logits.Data[i*seqLen+target]-maxLogit) - math.Log(float64(sum))
-			loss -= float32(logProb)
-			count++
+	for i, label := range targets.Data {
+		if math.IsNaN(float64(label)) || math.IsInf(float64(label), 0) || float64(label) != math.Trunc(float64(label)) {
+			panic("invalid target class")
 		}
+		target := int(label)
+		if target == ignoreIndex {
+			continue
+		}
+		if target < 0 || target >= classes {
+			panic("target class out of range")
+		}
+		row := logits.Data[i*classes : (i+1)*classes]
+		maximum := float64(row[0])
+		for _, v := range row[1:] {
+			maximum = math.Max(maximum, float64(v))
+		}
+		sum := 0.0
+		for _, v := range row {
+			sum += math.Exp(float64(v) - maximum)
+		}
+		loss += math.Log(sum) - (float64(row[target]) - maximum)
+		count++
 	}
-	if count > 0 {
-		loss /= float32(count)
+	if count == 0 {
+		return 0
 	}
-	return loss
+	return float32(loss / float64(count))
 }
