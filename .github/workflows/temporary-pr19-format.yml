@@ -1,0 +1,37 @@
+name: Temporary formatter for PR 19
+
+on:
+  push:
+    branches:
+      - fix/nn-scheduler-edges-20261203
+
+permissions:
+  contents: write
+
+jobs:
+  format-and-remove-bootstrap:
+    if: github.repository == 'NeuralBlitz/Goainglys'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: fix/nn-scheduler-edges-20261203
+          persist-credentials: true
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.x"
+          cache: false
+      - name: Format files and remove temporary workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          gofmt -w nn/scheduler.go nn/scheduler_boundaries_test.go
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add nn/scheduler.go nn/scheduler_boundaries_test.go
+          git rm .github/workflows/temporary-pr19-format.yml
+          if ! git diff --cached --quiet; then
+            git commit -m "style(nn): apply gofmt to scheduler regression tests"
+            git push origin HEAD:refs/heads/fix/nn-scheduler-edges-20261203
+          fi
