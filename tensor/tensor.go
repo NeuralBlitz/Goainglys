@@ -95,9 +95,13 @@ func (t *Tensor) Transpose() *Tensor {
 		panic("transpose only supports 2D tensors")
 	}
 	result := New(t.Shape[1], t.Shape[0])
+	result.ReqGrad = t.ReqGrad
 	for i := 0; i < t.Shape[0]; i++ {
 		for j := 0; j < t.Shape[1]; j++ {
-			result.Set(t.Get(i, j), j, i)
+			dst := result.Index(j, i)
+			src := t.Index(i, j)
+			result.Data[dst] = t.Data[src]
+			result.Grad[dst] = t.Grad[src]
 		}
 	}
 	return result
