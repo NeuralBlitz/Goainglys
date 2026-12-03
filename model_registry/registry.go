@@ -3,7 +3,8 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"math/rand"
+	"crypto/rand"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"sort"
@@ -390,7 +391,11 @@ func (r *ModelRegistry) LoadFromDisk() error {
 }
 
 func generateID(prefix string) string {
-	return fmt.Sprintf("%s_%d%d", prefix, time.Now().UnixNano(), rand.Intn(1000))
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil {
+		panic(fmt.Errorf("unable to generate cryptographic registry ID: %w", err))
+	}
+	return prefix + "_" + hex.EncodeToString(nonce[:])
 }
 
 type ModelSummary struct {
