@@ -1,6 +1,7 @@
 package memory
 
 import (
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -182,7 +183,7 @@ func (m *VectorMemory) Summary() string {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 
-	return "Vector memory with " + string(rune(len(m.entries))) + " entries"
+	return "Vector memory with " + strconv.Itoa(len(m.entries)) + " entries"
 }
 
 type SlidingWindowMemory struct {
@@ -208,6 +209,7 @@ type BufferedMemory struct {
 	*ConversationMemory
 	buffer    []core.Message
 	flushSize int
+	bufferMu  sync.Mutex
 }
 
 func NewBufferedMemory(flushSize int) *BufferedMemory {
@@ -219,13 +221,21 @@ func NewBufferedMemory(flushSize int) *BufferedMemory {
 }
 
 func (m *BufferedMemory) Add(msg core.Message) {
+	m.bufferMu.Lock()
+	defer m.bufferMu.Unlock()
 	m.buffer = append(m.buffer, msg)
 	if len(m.buffer) >= m.flushSize {
-		m.Flush()
+		m.flushLocked()
 	}
 }
 
 func (m *BufferedMemory) Flush() {
+	m.bufferMu.Lock()
+	defer m.bufferMu.Unlock()
+	m.flushLocked()
+}
+
+func (m *BufferedMemory) flushLocked() {
 	for _, msg := range m.buffer {
 		m.ConversationMemory.Add(msg)
 	}
@@ -233,6 +243,8 @@ func (m *BufferedMemory) Flush() {
 }
 
 func (m *BufferedMemory) GetBufferedMessages() []core.Message {
+	m.bufferMu.Lock()
+	defer m.bufferMu.Unlock()
 	result := make([]core.Message, len(m.buffer))
 	copy(result, m.buffer)
 	return result
