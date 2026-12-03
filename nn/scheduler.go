@@ -111,7 +111,7 @@ type WarmupScheduler struct {
 }
 
 func NewWarmupScheduler(opt Optimizer, dModel float64, warmupSteps int, baseLR float64) *WarmupScheduler {
-	if opt == nil || warmupSteps <= 0 || dModel <= 0 || math.IsNaN(dModel) || math.IsInf(dModel,0) || baseLR < 0 || math.IsNaN(baseLR) || math.IsInf(baseLR,0) {
+	if opt == nil || warmupSteps <= 0 || dModel <= 0 || math.IsNaN(dModel) || math.IsInf(dModel, 0) || baseLR < 0 || math.IsNaN(baseLR) || math.IsInf(baseLR, 0) {
 		panic("invalid warmup scheduler configuration")
 	}
 	return &WarmupScheduler{
