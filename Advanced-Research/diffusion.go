@@ -28,7 +28,10 @@ func NewDDPM(config DDPMConfig) *Diffusion {
 	beta := make([]float64, config.Timesteps)
 	alphaBar := make([]float64, config.Timesteps)
 
-	betaStep := (config.BetaEnd - config.BetaStart) / float64(config.Timesteps-1)
+	betaStep := 0.0
+	if config.Timesteps > 1 {
+		betaStep = (config.BetaEnd - config.BetaStart) / float64(config.Timesteps-1)
+	}
 	for t := 0; t < config.Timesteps; t++ {
 		beta[t] = config.BetaStart + betaStep*float64(t)
 	}
