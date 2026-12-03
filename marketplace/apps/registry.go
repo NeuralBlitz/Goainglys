@@ -3,6 +3,8 @@ package apps
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -292,6 +294,7 @@ func (r *AppRegistry) ListApps(filter *AppFilter) []*App {
 		results = append(results, app)
 	}
 
+	sort.Slice(results, func(i, j int) bool { return results[i].ID < results[j].ID })
 	return results
 }
 
@@ -310,6 +313,7 @@ func (r *AppRegistry) SearchApps(query string) []*App {
 		}
 	}
 
+	sort.Slice(results, func(i, j int) bool { return results[i].ID < results[j].ID })
 	return results
 }
 
@@ -478,13 +482,13 @@ type AppFilter struct {
 }
 
 func containsIgnoreCase(s, substr string) bool {
-	return toLower(s) == toLower(substr)
+	return strings.Contains(strings.ToLower(s), strings.ToLower(substr))
 }
 
 func containsAny(strs []string, substr string) bool {
 	lower := toLower(substr)
 	for _, s := range strs {
-		if toLower(s) == lower {
+		if strings.Contains(strings.ToLower(s), lower) {
 			return true
 		}
 	}
@@ -505,21 +509,13 @@ func hasAnyTag(appTags, filterTags []string) bool {
 }
 
 func toLower(s string) string {
-	result := make([]byte, len(s))
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		if c >= 'A' && c <= 'Z' {
-			c += 'a' - 'A'
-		}
-		result[i] = c
-	}
-	return string(result)
+	return strings.ToLower(s)
 }
 
 func sortByRating(apps []*App) {
 	n := len(apps)
 	for i := 1; i < n; i++ {
-		for j := i; j > 0 && apps[j].Rating > apps[j-1].Rating; j-- {
+		for j := i; j > 0 && (apps[j].Rating > apps[j-1].Rating || (apps[j].Rating == apps[j-1].Rating && apps[j].ID < apps[j-1].ID)); j-- {
 			apps[j], apps[j-1] = apps[j-1], apps[j]
 		}
 	}
@@ -528,7 +524,7 @@ func sortByRating(apps []*App) {
 func sortByDownloads(apps []*App) {
 	n := len(apps)
 	for i := 1; i < n; i++ {
-		for j := i; j > 0 && apps[j].Downloads > apps[j-1].Downloads; j-- {
+		for j := i; j > 0 && (apps[j].Downloads > apps[j-1].Downloads || (apps[j].Downloads == apps[j-1].Downloads && apps[j].ID < apps[j-1].ID)); j-- {
 			apps[j], apps[j-1] = apps[j-1], apps[j]
 		}
 	}
