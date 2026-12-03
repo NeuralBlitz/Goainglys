@@ -27,7 +27,7 @@ func (a *ReActAgent) Run(ctx context.Context, input string) (*core.AgentResult, 
 	startTime := time.Now()
 	iterations := 0
 	maxIterations := a.Ctx.Config.MaxIterations
-	if maxIterations == 0 {
+	if maxIterations <= 0 {
 		maxIterations = 10
 	}
 
@@ -89,13 +89,16 @@ func (a *ReActAgent) Run(ctx context.Context, input string) (*core.AgentResult, 
 					}
 				}
 
+				if result == nil {
+					result = &core.ToolResult{Error: "tool returned no result", Success: false}
+				}
 				result.ToolCallID = tc.ID
-				result.Success = true
 
 				a.Ctx.AddMessage(core.Message{
 					ID:        core.GenerateID(),
 					Role:      core.RoleTool,
 					Content:   result.Content,
+					ToolResult: result,
 					ToolCalls: []core.ToolCall{tc},
 					Timestamp: time.Now(),
 				})
@@ -103,7 +106,7 @@ func (a *ReActAgent) Run(ctx context.Context, input string) (*core.AgentResult, 
 				a.Ctx.AddEvent(core.AgentEvent{
 					Type:      "tool_execution",
 					Timestamp: time.Now(),
-					Data:      map[string]any{"tool": tc.Name, "result": result.Content},
+					Data:      map[string]any{"tool": tc.Name, "result": result.Content, "success": result.Success, "error": result.Error},
 				})
 			}
 		} else {
@@ -171,6 +174,10 @@ func parseToolCalls(content string) ([]core.ToolCall, bool) {
 		line = strings.TrimSpace(line)
 
 		if strings.HasPrefix(line, "Action:") {
+			if currentCall != nil {
+				calls = append(calls, *currentCall)
+				currentCall = nil
+			}
 			toolName := strings.TrimSpace(strings.TrimPrefix(line, "Action:"))
 			if toolName != "None" && toolName != "" {
 				currentCall = &core.ToolCall{
