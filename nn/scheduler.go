@@ -24,6 +24,9 @@ type Scheduler struct {
 }
 
 func NewScheduler(opt Optimizer, schedulerType SchedulerType, warmupSteps, totalSteps int, baseLR float64) *Scheduler {
+	if opt == nil || totalSteps <= 0 || warmupSteps < 0 || warmupSteps > totalSteps || baseLR < 0 || math.IsNaN(baseLR) || math.IsInf(baseLR, 0) {
+		panic("invalid scheduler configuration")
+	}
 	return &Scheduler{
 		opt:           opt,
 		schedulerType: schedulerType,
@@ -46,9 +49,14 @@ func (s *Scheduler) GetLR() float64 {
 		return s.baseLR * float64(s.currentStep) / float64(s.warmupSteps)
 	}
 
-	progress := float64(s.currentStep-s.warmupSteps) / float64(s.totalSteps-s.warmupSteps)
+	progress := 1.0
+	if s.totalSteps > s.warmupSteps {
+		progress = float64(s.currentStep-s.warmupSteps) / float64(s.totalSteps-s.warmupSteps)
+	}
 	if progress > 1 {
 		progress = 1
+	} else if progress < 0 {
+		progress = 0
 	}
 
 	switch s.schedulerType {
@@ -103,6 +111,9 @@ type WarmupScheduler struct {
 }
 
 func NewWarmupScheduler(opt Optimizer, dModel float64, warmupSteps int, baseLR float64) *WarmupScheduler {
+	if opt == nil || warmupSteps <= 0 || dModel <= 0 || math.IsNaN(dModel) || math.IsInf(dModel,0) || baseLR < 0 || math.IsNaN(baseLR) || math.IsInf(baseLR,0) {
+		panic("invalid warmup scheduler configuration")
+	}
 	return &WarmupScheduler{
 		opt:         opt,
 		dModel:      dModel,
