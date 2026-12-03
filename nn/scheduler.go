@@ -124,7 +124,7 @@ func NewWarmupScheduler(opt Optimizer, dModel float64, warmupSteps int, baseLR f
 }
 
 func (w *WarmupScheduler) Step() {
-	w.currentStep++
+	if w.currentStep < int(^uint(0)>>1) { w.currentStep++ }
 	lr := w.GetLR()
 	w.opt.SetLearningRate(lr)
 }
