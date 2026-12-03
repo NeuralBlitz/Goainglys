@@ -82,45 +82,42 @@ func (db *VectorDB) Snapshot() (string, error) {
 	return path, nil
 }
 
-// Insert adds a vector to the database
+// Insert adds a vector to the database.
 func (db *VectorDB) Insert(id string, vector []float64, metadata map[string]interface{}) error {
 	if len(vector) != db.dimension {
 		return fmt.Errorf("vector dimension mismatch: expected %d, got %d", db.dimension, len(vector))
 	}
 
-	db.vectors[id] = vector
-	if metadata != nil {
-		db.metadata[id] = metadata
-	}
-
-	db.index.Add(id, vector)
-
+	// Persist before publishing the mutation in memory. If WAL append fails,
+	// callers must not observe a successful in-memory write.
 	if db.store != nil {
 		if err := db.store.WALAppendInsert(id, vector, metadata); err != nil {
 			return fmt.Errorf("WAL append: %w", err)
 		}
 	}
+
+	db.vectors[id] = vector
+	if metadata != nil {
+		db.metadata[id] = metadata
+	} else {
+		delete(db.metadata, id)
+	}
+	db.index.Add(id, vector)
 	return nil
 }
 
-// BulkInsert adds multiple vectors at once
+// BulkInsert adds multiple vectors at once.
+// On an error, successfully persisted preceding items remain inserted.
 func (db *VectorDB) BulkInsert(items []VectorItem) error {
+	// Reject malformed inputs before committing any item.
 	for _, item := range items {
 		if len(item.Vector) != db.dimension {
 			return fmt.Errorf("vector dimension mismatch for ID %s", item.ID)
 		}
-
-		db.vectors[item.ID] = item.Vector
-		if item.Metadata != nil {
-			db.metadata[item.ID] = item.Metadata
-		}
-
-		db.index.Add(item.ID, item.Vector)
-
-		if db.store != nil {
-			if err := db.store.WALAppendInsert(item.ID, item.Vector, item.Metadata); err != nil {
-				return fmt.Errorf("WAL append: %w", err)
-			}
+	}
+	for _, item := range items {
+		if err := db.Insert(item.ID, item.Vector, item.Metadata); err != nil {
+			return fmt.Errorf("bulk insert ID %s: %w", item.ID, err)
 		}
 	}
 	return nil
@@ -183,25 +180,14 @@ func (db *VectorDB) Get(id string) ([]float64, map[string]interface{}, error) {
 	return vector, metadata, nil
 }
 
-// Update updates a vector's value and/or metadata
+// Update updates a vector's value and/or metadata.
 func (db *VectorDB) Update(id string, vector []float64, metadata map[string]interface{}) error {
 	if len(vector) != db.dimension {
 		return fmt.Errorf("vector dimension mismatch")
 	}
-
 	if _, ok := db.vectors[id]; !ok {
 		return fmt.Errorf("vector not found: %s", id)
 	}
-
-	delete(db.vectors, id)
-	delete(db.metadata, id)
-	db.index.Delete(id)
-
-	db.vectors[id] = vector
-	if metadata != nil {
-		db.metadata[id] = metadata
-	}
-	db.index.Add(id, vector)
 
 	if db.store != nil {
 		if err := db.store.WALAppendUpdate(id, vector, metadata); err != nil {
@@ -209,18 +195,22 @@ func (db *VectorDB) Update(id string, vector []float64, metadata map[string]inte
 		}
 	}
 
+	db.vectors[id] = vector
+	if metadata != nil {
+		db.metadata[id] = metadata
+	} else {
+		delete(db.metadata, id)
+	}
+	db.index.Delete(id)
+	db.index.Add(id, vector)
 	return nil
 }
 
-// Delete removes a vector from the database
+// Delete removes a vector from the database.
 func (db *VectorDB) Delete(id string) error {
 	if _, ok := db.vectors[id]; !ok {
 		return fmt.Errorf("vector not found: %s", id)
 	}
-
-	delete(db.vectors, id)
-	delete(db.metadata, id)
-	db.index.Delete(id)
 
 	if db.store != nil {
 		if err := db.store.WALAppendDelete(id); err != nil {
@@ -228,6 +218,9 @@ func (db *VectorDB) Delete(id string) error {
 		}
 	}
 
+	delete(db.vectors, id)
+	delete(db.metadata, id)
+	db.index.Delete(id)
 	return nil
 }
 
