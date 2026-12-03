@@ -23,3 +23,30 @@ go.work
 
 # Build output
 transformer_demo
+
+# Local binary output; existing already-tracked binaries are not automatically removed
+/vector_db/vector_db
+/model_registry/model_registry
+/rag_eval/rag_eval
+/self_improving_agents/self_improving_agents
+/transformers/transformers
+/transformers/transformers_demo
+/finetune/finetune
+/dashboard/dashboard
+/portal/portal
+/marketplace/marketplace
+
+# Local profiling and coverage artifacts
+*.prof
+*.pprof
+*.cover
+coverage.html
+coverage.out
+go.work.sum
+.DS_Store
+
+# Local configuration and secrets (templates are allowed)
+.env
+.env.*
+!.env.example
+!.env.template
