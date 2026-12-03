@@ -271,7 +271,8 @@ func (t *GitTool) diff(args map[string]any) (*core.ToolResult, error) {
 	if staged {
 		output, err = t.runGit("diff", "--cached", "--stat")
 		if err == nil {
-			details, _ := t.runGit("diff", "--cached")
+			details, detailErr := t.runGit("diff", "--cached")
+			if detailErr != nil { return &core.ToolResult{Content:detailErr.Error(),Success:false},nil }
 			output += "\n\n" + details
 		}
 	} else if path != "" {
@@ -279,7 +280,8 @@ func (t *GitTool) diff(args map[string]any) (*core.ToolResult, error) {
 	} else {
 		output, err = t.runGit("diff", "--stat")
 		if err == nil {
-			details, _ := t.runGit("diff")
+			details, detailErr := t.runGit("diff")
+			if detailErr != nil { return &core.ToolResult{Content:detailErr.Error(),Success:false},nil }
 			output += "\n\n" + details
 		}
 	}
