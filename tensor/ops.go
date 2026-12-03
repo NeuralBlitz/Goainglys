@@ -261,46 +261,46 @@ func Softmax(x *Tensor, axis int) *Tensor {
 	if axis < 0 || axis >= len(x.Shape) {
 		panic("invalid axis for softmax")
 	}
+	width := x.Shape[axis]
+	if width <= 0 {
+		panic("softmax axis must be nonempty")
+	}
+	inner := 1
+	for _, dim := range x.Shape[axis+1:] {
+		inner *= dim
+	}
+	outer := 1
+	for _, dim := range x.Shape[:axis] {
+		outer *= dim
+	}
 	result := New(x.Shape...)
-
-	if len(x.Shape) == 2 {
-		if axis == 0 {
-			for j := 0; j < x.Shape[1]; j++ {
-				maxVal := math.Inf(-1)
-				for i := 0; i < x.Shape[0]; i++ {
-					if x.Get(i, j) > maxVal {
-						maxVal = x.Get(i, j)
-					}
+	result.ReqGrad = x.ReqGrad
+	for outerIdx := 0; outerIdx < outer; outerIdx++ {
+		for innerIdx := 0; innerIdx < inner; innerIdx++ {
+			base := outerIdx*width*inner + innerIdx
+			maxVal := math.Inf(-1)
+			for j := 0; j < width; j++ {
+				value := x.Data[base+j*inner]
+				if math.IsNaN(value) || math.IsInf(value, 0) {
+					panic("softmax input must be finite")
 				}
-				sum := 0.0
-				for i := 0; i < x.Shape[0]; i++ {
-					sum += math.Exp(x.Get(i, j) - maxVal)
-				}
-				for i := 0; i < x.Shape[0]; i++ {
-					result.Set(math.Exp(x.Get(i, j)-maxVal)/sum, i, j)
+				if value > maxVal {
+					maxVal = value
 				}
 			}
-		} else {
-			for i := 0; i < x.Shape[0]; i++ {
-				maxVal := math.Inf(-1)
-				for j := 0; j < x.Shape[1]; j++ {
-					if x.Get(i, j) > maxVal {
-						maxVal = x.Get(i, j)
-					}
-				}
-				sum := 0.0
-				for j := 0; j < x.Shape[1]; j++ {
-					sum += math.Exp(x.Get(i, j) - maxVal)
-				}
-				for j := 0; j < x.Shape[1]; j++ {
-					result.Set(math.Exp(x.Get(i, j)-maxVal)/sum, i, j)
-				}
+			sum := 0.0
+			for j := 0; j < width; j++ {
+				value := math.Exp(x.Data[base+j*inner] - maxVal)
+				result.Data[base+j*inner] = value
+				sum += value
+			}
+			for j := 0; j < width; j++ {
+				result.Data[base+j*inner] /= sum
 			}
 		}
 	}
 	return result
 }
-
 // LayerNorm normalizes each vector along the final tensor dimension without
 // learned affine parameters. It supports tensors of any positive rank.
 func LayerNorm(x *Tensor, eps float64) *Tensor {
