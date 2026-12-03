@@ -184,10 +184,17 @@ type ResponseTimeMetrics struct {
 	TimePerToken      float64
 }
 
+func sanitizedLatency(value float64) float64 {
+	if math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
+		return 0
+	}
+	return value
+}
+
 func CalculateResponseTimeMetrics(totalTime float64, numTokens int) ResponseTimeMetrics {
 	if numTokens <= 0 || totalTime <= 0 || math.IsNaN(totalTime) || math.IsInf(totalTime,0) {
 		return ResponseTimeMetrics{
-			TotalLatency:    math.Max(0, totalTime),
+			TotalLatency:    sanitizedLatency(totalTime),
 			TokensPerSecond: 0,
 			TimePerToken:    0,
 		}
