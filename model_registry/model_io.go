@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 type SerializedModel struct {
@@ -49,7 +50,12 @@ func LoadModel(filename string) (*SerializedModel, error) {
 	return &model, nil
 }
 
+func validRegistryName(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsAny(name, "/\\\\:\x00") && filepath.Base(name) == name
+}
+
 func ExportToRegistry(registryPath string, modelName string, weights map[string][]float32, params map[string]any, metrics map[string]float64) error {
+	if !validRegistryName(modelName) { return fmt.Errorf("invalid model name") }
 	_ = os.MkdirAll(registryPath, 0755)
 
 	modelDir := filepath.Join(registryPath, modelName)
@@ -73,6 +79,7 @@ func ExportToRegistry(registryPath string, modelName string, weights map[string]
 }
 
 func ImportFromRegistry(registryPath, modelName string) (*SerializedModel, map[string]any, error) {
+	if !validRegistryName(modelName) { return nil, nil, fmt.Errorf("invalid model name") }
 	modelDir := filepath.Join(registryPath, modelName)
 	weightsFile := filepath.Join(modelDir, "weights.gob")
 
