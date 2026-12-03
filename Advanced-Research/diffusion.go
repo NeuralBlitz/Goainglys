@@ -509,6 +509,7 @@ func (d *Diffusion) DDIMSampler(numSamples, numSteps int) [][]float64 {
 // t: timestep
 // Returns: MSE loss between predicted and true noise
 func (d *Diffusion) ComputeLoss(x0 [][]float64, t int) float64 {
+	if len(x0) == 0 || len(x0[0]) == 0 { panic("empty diffusion loss batch") }
 	// Forward diffusion to get noisy sample and true noise
 	xt, trueNoise := d.ForwardDiffusion(x0, t)
 
