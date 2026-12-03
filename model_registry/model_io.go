@@ -84,7 +84,8 @@ func ImportFromRegistry(registryPath, modelName string) (*SerializedModel, map[s
 	metaFile := filepath.Join(modelDir, "metadata.json")
 	metaData, err := os.ReadFile(metaFile)
 	if err != nil {
-		return model, nil, nil
+		if os.IsNotExist(err) { return model, nil, nil }
+		return nil, nil, err
 	}
 
 	var metadata map[string]any
