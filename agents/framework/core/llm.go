@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math/rand"
+	"sync"
 	"time"
 )
 
@@ -52,6 +53,7 @@ func WithTools(tools []Tool) Option {
 }
 
 type MockLLM struct {
+	mu            sync.Mutex
 	responses     map[string][]string
 	toolResponses map[string]string
 	delay         time.Duration
@@ -68,19 +70,38 @@ func NewMockLLM() *MockLLM {
 }
 
 func (m *MockLLM) AddResponse(prompt string, responses ...string) {
-	m.responses[prompt] = responses
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.responses[prompt] = append([]string(nil), responses...)
+	m.responseIndex[prompt] = 0
 }
 
 func (m *MockLLM) AddToolResponse(toolName, response string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.toolResponses[toolName] = response
 }
 
 func (m *MockLLM) SetDelay(delay time.Duration) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	m.delay = delay
 }
 
 func (m *MockLLM) Generate(ctx context.Context, prompt string, opts ...Option) (*Response, error) {
-	time.Sleep(m.delay)
+	m.mu.Lock()
+	delay := m.delay
+	m.mu.Unlock()
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-timer.C:
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	o := &options{
 		model:       "mock-model",
@@ -91,6 +112,8 @@ func (m *MockLLM) Generate(ctx context.Context, prompt string, opts ...Option) (
 		opt(o)
 	}
 
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	var content string
 	if responses, ok := m.responses[prompt]; ok && len(responses) > 0 {
 		idx := m.responseIndex[prompt]
