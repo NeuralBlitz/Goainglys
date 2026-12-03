@@ -1,0 +1,41 @@
+name: Vector DB correctness
+
+on:
+  push:
+    paths:
+      - "vector_db/**"
+      - "go.mod"
+      - ".github/workflows/vector-db-ci.yml"
+  pull_request:
+    paths:
+      - "vector_db/**"
+      - "go.mod"
+      - ".github/workflows/vector-db-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  vector-db:
+    name: Go test (race) and vet (vector_db)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Format check (changed Go files)
+        run: |
+          output=$(gofmt -l vector_db/hnsw.go vector_db/hnsw_invariants_test.go)
+          if [ -n "$output" ]; then
+            echo "Go formatting differences:"
+            echo "$output"
+            exit 1
+          fi
+      - name: Unit and race tests
+        run: go test -race -count=1 ./vector_db
+      - name: Static analysis
+        run: go vet ./vector_db
