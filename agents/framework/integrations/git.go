@@ -147,6 +147,7 @@ func (t *GitTool) push(args map[string]any) (*core.ToolResult, error) {
 	}
 
 	var err error
+	if strings.HasPrefix(branch, "-") { return &core.ToolResult{Content:"Invalid branch",Success:false},nil }
 	if branch != "" {
 		_, err = t.runGit("push", "-u", "origin", branch)
 	} else {
