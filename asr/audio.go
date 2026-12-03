@@ -95,6 +95,7 @@ func LoadWAV(filename string) (*Audio, error) {
 }
 // SaveWAV saves audio to a WAV file
 func (a *Audio) SaveWAV(filename string) error {
+	if a.Channels < 1 || a.Channels > 8 || a.SampleRate < 1 || int64(a.SampleRate) > int64(2147483647)/(int64(a.Channels)*2) || len(a.Samples)%a.Channels != 0 || int64(len(a.Samples)) > (2147483647-36)/2 { return fmt.Errorf("invalid WAV output layout") }
 	f, err := os.Create(filename)
 	if err != nil {
 		return err
