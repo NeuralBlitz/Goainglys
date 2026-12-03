@@ -13,6 +13,14 @@ import (
 //   OPTIMIZER INTERFACE AND IMPLEMENTATIONS
 // ============================================================
 
+func finiteNonnegative(v float64) bool { return v>=0 && !math.IsNaN(v) && !math.IsInf(v,0) }
+func fraction(v float64) bool { return v>=0 && v<1 && !math.IsNaN(v) && !math.IsInf(v,0) }
+func validateAdaptiveOptimizer(lr,beta1,beta2,eps float64) {
+	if !finiteNonnegative(lr) || !fraction(beta1) || !fraction(beta2) || !(eps>0) || math.IsNaN(eps) || math.IsInf(eps,0) {
+		panic("invalid adaptive optimizer configuration")
+	}
+}
+
 type Optimizer interface {
 	Step()
 	ZeroGrad()
@@ -37,6 +45,7 @@ type Adam struct {
 }
 
 func NewAdam(lr, beta1, beta2, eps float64) *Adam {
+	validateAdaptiveOptimizer(lr,beta1,beta2,eps)
 	return &Adam{
 		Slots: make([]*ParamSlot, 0),
 		lr:    lr,
@@ -104,6 +113,8 @@ type AdamW struct {
 }
 
 func NewAdamW(lr, beta1, beta2, eps, weightDecay float64) *AdamW {
+	validateAdaptiveOptimizer(lr,beta1,beta2,eps)
+	if !finiteNonnegative(weightDecay) { panic("invalid weight decay") }
 	return &AdamW{
 		Slots:       make([]*ParamSlot, 0),
 		lr:          lr,
@@ -171,6 +182,7 @@ type SGD struct {
 }
 
 func NewSGD(lr, momentum float64) *SGD {
+	if !finiteNonnegative(lr) || !fraction(momentum) { panic("invalid SGD configuration") }
 	return &SGD{
 		Slots:    make([]*ParamSlot, 0),
 		lr:       lr,
@@ -226,6 +238,7 @@ type RMSprop struct {
 }
 
 func NewRMSprop(lr, alpha, eps, momentum float64) *RMSprop {
+	if !finiteNonnegative(lr) || !fraction(alpha) || !fraction(momentum) || !(eps>0) || math.IsNaN(eps) || math.IsInf(eps,0) { panic("invalid RMSprop configuration") }
 	return &RMSprop{
 		Slots:    make([]*ParamSlot, 0),
 		lr:       lr,
@@ -288,6 +301,7 @@ type Lion struct {
 }
 
 func NewLion(lr, beta1, beta2 float64) *Lion {
+	if !finiteNonnegative(lr) || !fraction(beta1) || !fraction(beta2) { panic("invalid Lion configuration") }
 	return &Lion{
 		Slots: make([]*ParamSlot, 0),
 		lr:    lr,
