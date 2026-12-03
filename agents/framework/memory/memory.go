@@ -129,6 +129,7 @@ func (m *VectorMemory) Add(entry MemoryEntry) {
 	if len(m.entries) >= m.maxSize && m.maxSize > 0 {
 		oldest := m.entries[0]
 		delete(m.index, oldest.ID)
+		m.entries[0] = MemoryEntry{}
 		m.entries = m.entries[1:]
 	}
 
