@@ -235,6 +235,8 @@ func newResidualBlock(hiddenDim, timeDim int) ResidualBlock {
 // timesteps: diffusion timesteps (batchSize)
 // Returns: predicted noise (batchSize x modelDim)
 func (dm *DenoisingModel) Forward(x [][]float64, timesteps []int) [][]float64 {
+	if len(x) == 0 { return [][]float64{} }
+	if len(x) != len(timesteps) { panic("timestep batch mismatch") }
 	batchSize := len(x)
 	modelDim := dm.modelDim
 	hiddenDim := modelDim * 2
