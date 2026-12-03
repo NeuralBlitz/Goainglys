@@ -16,26 +16,40 @@ func TestNewTensorOwnsShape(t *testing.T) {
 		t.Fatalf("empty shape size=%d", empty.Size())
 	}
 }
+
 func TestTensorRejectsInvalidAndOverflowDimensions(t *testing.T) {
 	maxInt := int(^uint(0) >> 1)
 	for _, tc := range [][]int{{-1}, {maxInt, 2}} {
 		func() {
-			defer func() { if recover() == nil { t.Errorf("expected panic for %v", tc) } }()
+			defer func() {
+				if recover() == nil {
+					t.Errorf("expected panic for %v", tc)
+				}
+			}()
 			New(tc...)
 		}()
 	}
 	x := New(2, 3)
 	for _, tc := range [][]int{{-2, -3}, {maxInt, 2}} {
 		func() {
-			defer func() { if recover() == nil { t.Errorf("expected reshape panic for %v", tc) } }()
+			defer func() {
+				if recover() == nil {
+					t.Errorf("expected reshape panic for %v", tc)
+				}
+			}()
 			x.Reshape(tc...)
 		}()
 	}
 }
+
 func TestNewParamRejectsEmptyLeadingDimension(t *testing.T) {
 	for _, tc := range [][]int{{}, {0, 2}, {-1, 2}} {
 		func() {
-			defer func() { if recover() == nil { t.Errorf("expected parameter panic for %v", tc) } }()
+			defer func() {
+				if recover() == nil {
+					t.Errorf("expected parameter panic for %v", tc)
+				}
+			}()
 			NewParam(tc...)
 		}()
 	}
