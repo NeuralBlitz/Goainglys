@@ -1,0 +1,41 @@
+name: Vector WAL failure invariants
+
+on:
+  push:
+    paths:
+      - "vector_db/**"
+      - "go.mod"
+      - ".github/workflows/vector-wal-ci.yml"
+  pull_request:
+    paths:
+      - "vector_db/**"
+      - "go.mod"
+      - ".github/workflows/vector-wal-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  vector-wal:
+    name: Vector persistence tests and vet
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify new test formatting
+        run: |
+          output=$(gofmt -l vector_db/wal_failure_test.go)
+          if [ -n "$output" ]; then
+            echo "Unformatted tests:"
+            echo "$output"
+            exit 1
+          fi
+      - name: Vector database tests
+        run: go test -count=1 ./vector_db
+      - name: Static analysis
+        run: go vet ./vector_db
