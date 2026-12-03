@@ -320,7 +320,10 @@ func top1Acc(logits *Mat, targets []int) float64 {
 // Adam Optimizer
 // ─────────────────────────────────────────────────────────────────────
 
-type adamSlot struct{ m, v []float64 }
+type adamSlot struct {
+	m, v []float64
+	t int
+}
 
 type Adam struct {
 	lr, b1, b2, eps float64
@@ -342,10 +345,10 @@ func (a *Adam) track(slices ...[]float64) {
 }
 
 func (a *Adam) step(idx int, param, grad []float64) {
-	a.t++
 	sl := &a.slots[idx]
-	b1t := 1 - math.Pow(a.b1, float64(a.t))
-	b2t := 1 - math.Pow(a.b2, float64(a.t))
+	sl.t++
+	b1t := 1 - math.Pow(a.b1, float64(sl.t))
+	b2t := 1 - math.Pow(a.b2, float64(sl.t))
 	for i := range param {
 		g := grad[i]
 		sl.m[i] = a.b1*sl.m[i] + (1-a.b1)*g
