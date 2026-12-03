@@ -534,6 +534,53 @@ func (ps *PersistentStore) SaveSnapshot(db *VectorDB) (string, error) {
 	return snapshotPath, nil
 }
 
+// FindLatestSnapshot selects the valid snapshot filename with the largest
+// sequence number. For equal sequences, the newest timestamp wins. An empty
+// snapshot directory is a normal state and is not a recovery error.
+// This method selects by filename; LoadSnapshot independently validates the
+// on-disk header, records, and the filename/header sequence agreement.
+func (ps *PersistentStore) FindLatestSnapshot() (string, uint64, error) {
+	entries, err := os.ReadDir(ps.snapDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", 0, nil
+		}
+		return "", 0, err
+	}
+	var bestPath string
+	var bestSequence uint64
+	var bestTimestamp int64
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		name := entry.Name()
+		if !strings.HasPrefix(name, "snapshot_") || !strings.HasSuffix(name, ".bin") {
+			continue
+		}
+		trimmed := strings.TrimSuffix(strings.TrimPrefix(name, "snapshot_"), ".bin")
+		parts := strings.Split(trimmed, "_")
+		if len(parts) != 2 {
+			continue
+		}
+		timestamp, err := strconv.ParseInt(parts[0], 10, 64)
+		if err != nil || timestamp < 0 {
+			continue
+		}
+		sequence, err := strconv.ParseUint(parts[1], 10, 64)
+		if err != nil {
+			continue
+		}
+		if bestPath == "" || sequence > bestSequence ||
+			(sequence == bestSequence && timestamp > bestTimestamp) {
+			bestPath = filepath.Join(ps.snapDir, name)
+			bestSequence = sequence
+			bestTimestamp = timestamp
+		}
+	}
+	return bestPath, bestSequence, nil
+}
+
 // maxSnapshotFileBytes limits the aggregate snapshot file size, while the
 // WAL field limits bound per-record allocations. Existing larger snapshots
 // require an explicitly reviewed migration before they can be recovered.
