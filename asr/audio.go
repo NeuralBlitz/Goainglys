@@ -172,7 +172,7 @@ func (a *Audio) Resample(targetRate int) *Audio {
 		SampleRate: targetRate,
 		Channels: a.Channels,
 		Samples: newSamples,
-		Duration: a.Duration,
+		Duration: float64(newLen)/float64(targetRate)/float64(a.Channels),
 	}
 }
 // Normalize normalizes audio to [-1, 1] range
