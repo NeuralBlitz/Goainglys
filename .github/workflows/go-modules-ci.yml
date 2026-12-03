@@ -1,0 +1,51 @@
+name: Go module matrix
+
+on:
+  pull_request:
+    paths:
+      - "**/*.go"
+      - "**/go.mod"
+      - "**/go.sum"
+      - ".github/workflows/go-modules-ci.yml"
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-modules-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  modules:
+    name: ${{ matrix.module }} unit tests and static analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        module:
+          - "."
+          - "nn"
+          - "transformers"
+          - "finetune"
+          - "benchmarks"
+          - "dashboard"
+          - "portal"
+          - "model_registry"
+          - "marketplace"
+          - "self_improving_agents"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.23.x"
+          cache: false
+      - name: Go test
+        working-directory: ${{ matrix.module }}
+        run: go test -count=1 ./...
+      - name: Go vet
+        working-directory: ${{ matrix.module }}
+        run: go vet ./...
