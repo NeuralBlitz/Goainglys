@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"sync"
 )
 
@@ -127,6 +128,7 @@ type MCPServer struct {
 	serverInfo      ServerInfo
 	capabilities    ServerCapabilities
 	tools           map[string]ToolHandler
+	toolDefinitions map[string]Tool
 	resources       map[string]ResourceHandler
 	prompts         map[string]PromptHandler
 	logger          Logger
@@ -181,6 +183,7 @@ func NewMCPServer(name, version string) *MCPServer {
 			Logging:   &LoggingCapability{},
 		},
 		tools:     make(map[string]ToolHandler),
+		toolDefinitions: make(map[string]Tool),
 		resources: make(map[string]ResourceHandler),
 		prompts:   make(map[string]PromptHandler),
 		logger:    &DefaultLogger{},
@@ -198,11 +201,10 @@ func (s *MCPServer) RegisterTool(name, description string, inputSchema map[strin
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.tools[name] = handler
-	_ = ToolDefinition{
+	s.toolDefinitions[name] = Tool{
 		Name:        name,
 		Description: description,
-		InputSchema: inputSchema,
-		Handler:     handler,
+		InputSchema: cloneSchema(inputSchema),
 	}
 }
 
@@ -259,17 +261,11 @@ func (s *MCPServer) ListTools(ctx context.Context) ([]Tool, error) {
 	defer s.mu.RUnlock()
 
 	tools := make([]Tool, 0, len(s.tools))
-	for name, handler := range s.tools {
-		_ = handler
-		tools = append(tools, Tool{
-			Name:        name,
-			Description: "Tool: " + name,
-			InputSchema: map[string]any{
-				"type":       "object",
-				"properties": map[string]any{},
-			},
-		})
+	for _, tool := range s.toolDefinitions {
+		tool.InputSchema = cloneSchema(tool.InputSchema)
+		tools = append(tools, tool)
 	}
+	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
 
 	return tools, nil
 }
@@ -379,4 +375,19 @@ func CreateErrorResponse(id interface{}, code int, message string) *JSONRPCRespo
 		},
 		ID: id,
 	}
+}
+
+func cloneSchema(schema map[string]any) map[string]any {
+	if schema == nil {
+		return nil
+	}
+	data, err := json.Marshal(schema)
+	if err != nil {
+		panic("tool schema must be JSON serializable")
+	}
+	var result map[string]any
+	if err := json.Unmarshal(data, &result); err != nil {
+		panic("invalid tool schema")
+	}
+	return result
 }
