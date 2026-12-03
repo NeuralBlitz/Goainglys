@@ -130,6 +130,7 @@ func (m *VectorMemory) Add(entry MemoryEntry) {
 		oldest := m.entries[0]
 		delete(m.index, oldest.ID)
 		m.entries = m.entries[1:]
+		for i, e := range m.entries { m.index[e.ID] = i }
 	}
 
 	m.entries = append(m.entries, entry)
