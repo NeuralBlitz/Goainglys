@@ -153,11 +153,27 @@ func (p *Param) ZeroGrad() {
 	p.Grad.ZeroGrad()
 }
 
+// checkGradShape refuses silent gradient truncation and mismatched axes.
+func (p *Param) checkGradShape(d *Tensor) {
+	if p == nil || p.Grad == nil || d == nil ||
+		len(p.Grad.Shape) != len(d.Shape) ||
+		len(p.Grad.Data) != len(d.Data) {
+		panic("parameter gradient shape mismatch")
+	}
+	for i := range p.Grad.Shape {
+		if p.Grad.Shape[i] != d.Shape[i] {
+			panic("parameter gradient shape mismatch")
+		}
+	}
+}
+
 func (p *Param) SetGrad(d *Tensor) {
+	p.checkGradShape(d)
 	copy(p.Grad.Data, d.Data)
 }
 
 func (p *Param) AddGrad(d *Tensor) {
+	p.checkGradShape(d)
 	for i := range p.Grad.Data {
 		p.Grad.Data[i] += d.Data[i]
 	}
