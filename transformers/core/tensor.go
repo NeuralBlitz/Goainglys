@@ -14,23 +14,34 @@ type Tensor struct {
 	Device       string
 }
 
-func NewTensor(shape ...int) *Tensor {
+func checkedSize(shape []int) int {
 	size := 1
-	for _, s := range shape {
-		size *= s
+	for _, dimension := range shape {
+		if dimension < 0 || (dimension != 0 && size > int(^uint(0)>>1)/dimension) {
+			panic("invalid tensor shape")
+		}
+		size *= dimension
 	}
+	return size
+}
+
+func NewTensor(shape ...int) *Tensor {
+	size := checkedSize(shape)
 	return &Tensor{
 		Data:         make([]float32, size),
-		Shape:        shape,
+		Shape:        append([]int(nil), shape...),
 		RequiresGrad: true,
 		Device:       "CPU",
 	}
 }
 
 func NewTensorWithData(data []float32, shape []int) *Tensor {
+	if checkedSize(shape) != len(data) {
+		panic("data size mismatch")
+	}
 	return &Tensor{
 		Data:         data,
-		Shape:        shape,
+		Shape:        append([]int(nil), shape...),
 		RequiresGrad: true,
 		Device:       "CPU",
 	}
@@ -49,18 +60,16 @@ func (t *Tensor) Dim() int {
 }
 
 func (t *Tensor) Reshape(shape ...int) *Tensor {
-	size := 1
-	for _, s := range shape {
-		size *= s
-	}
+	size := checkedSize(shape)
 	if size != t.Numel() {
 		panic(fmt.Sprintf("reshape size mismatch: got %d, want %d", size, t.Numel()))
 	}
 	return &Tensor{
 		Data:         t.Data,
-		Shape:        shape,
+		Shape:        append([]int(nil), shape...),
 		Grad:         t.Grad,
 		RequiresGrad: t.RequiresGrad,
+		Device:       t.Device,
 	}
 }
 
@@ -69,9 +78,10 @@ func (t *Tensor) Copy() *Tensor {
 	copy(data, t.Data)
 	return &Tensor{
 		Data:         data,
-		Shape:        t.Shape,
+		Shape:        append([]int(nil), t.Shape...),
 		Grad:         nil,
 		RequiresGrad: t.RequiresGrad,
+		Device:       t.Device,
 	}
 }
 
@@ -229,9 +239,10 @@ func (t *Tensor) Expand(shape ...int) *Tensor {
 	}
 	return &Tensor{
 		Data:         t.Data,
-		Shape:        shape,
+		Shape:        append([]int(nil), shape...),
 		Grad:         t.Grad,
 		RequiresGrad: t.RequiresGrad,
+		Device:       t.Device,
 	}
 }
 
