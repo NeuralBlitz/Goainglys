@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"path"
@@ -17,8 +16,61 @@ func NewAPIServer(registry *ModelRegistry) *APIServer {
 	return &APIServer{registry: registry}
 }
 
+const maxRegistryRequestBytes int64 = 16 << 20
+
 func (s *APIServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
+	if r.Method == http.MethodPost || r.Method == http.MethodPut {
+		if r.ContentLength > maxRegistryRequestBytes {
+			http.Error(w, "request entity too large", http.StatusRequestEntityTooLarge)
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxRegistryRequestBytes)
+	}
+
+	switch {
+	case r.Method == http.MethodGet && r.URL.Path == "/api/models":
+		s.listModels(w, r)
+	case r.Method == http.MethodPost && r.URL.Path == "/api/models":
+		s.createModel(w, r)
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/models/"):
+		id := strings.TrimPrefix(r.URL.Path, "/api/models/")
+		s.getModel(w, r, id)
+	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/api/models/"):
+		id := strings.TrimPrefix(r.URL.Path, "/api/models/")
+		s.deleteModel(w, r, id)
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/models/") && strings.Contains(r.URL.Path, "/versions"):
+		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/models/"), "/versions")
+		modelID := parts[0]
+		s.listVersions(w, r, modelID)
+	case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/models/") && strings.Contains(r.URL.Path, "/versions"):
+		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/models/"), "/versions")
+		modelID := parts[0]
+		s.registerVersion(w, r, modelID)
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/models/") && strings.Contains(r.URL.Path, "/versions/"):
+		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/models/"), "/versions/")
+		modelID := parts[0]
+		versionID := parts[1]
+		s.getVersion(w, r, modelID, versionID)
+	case r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/api/models/") && strings.Contains(r.URL.Path, "/versions/"):
+		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/models/"), "/versions/")
+		modelID := parts[0]
+		versionID := parts[1]
+		s.setStage(w, r, modelID, versionID)
+	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/models/") && strings.Contains(r.URL.Path, "/artifact"):
+		parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/models/"), "/artifact")
+		modelID := parts[0]
+		versionID := strings.TrimPrefix(parts[1], "/")
+		s.getArtifact(w, r, modelID, versionID)
+	case r.Method == http.MethodGet && r.URL.Path == "/api/search":
+		s.searchModels(w, r)
+	case r.Method == http.MethodGet && r.URL.Path == "/api/stages/":
+		stage := r.URL.Query().Get("stage")
+		s.getByStage(w, r, stage)
+	case r.Method == http.MethodGet && r.URL.Path == "/api/summary":
+		s.getSummary(w, r)
+	default:
+		http.NotFound(w, r)
 	switch r.URL.Path {
 	case "/api/models":
 		switch r.Method {
@@ -138,51 +190,47 @@ func (s *APIServer) registerVersion(w http.ResponseWriter, r *http.Request, mode
 		ParentVersion string             `json:"parent_version"`
 		Metrics       map[string]float64 `json:"metrics"`
 		Params        map[string]any     `json:"params"`
-		Artifact      io.Reader          `json:"-"`
 	}
-
-	contentType := r.Header.Get("Content-Type")
 	var artifactData []byte
-	var err error
-
-	if strings.Contains(contentType, "multipart/form-data") {
+	if strings.Contains(r.Header.Get("Content-Type"), "multipart/form-data") {
 		file, _, err := r.FormFile("artifact")
-		if err == nil {
-			artifactData, _ = io.ReadAll(file)
-			req.Artifact = file
+		if err != nil {
+			http.Error(w, "invalid or oversized multipart upload", http.StatusBadRequest)
+			return
 		}
-	}
-
-	if artifactData == nil {
-		artifactData, _ = io.ReadAll(r.Body)
-	}
-
-	if err := json.Unmarshal(artifactData, &req); err != nil {
-		// Try as plain binary
-		req.Artifact = strings.NewReader(string(artifactData))
-		artifactData = []byte(fmt.Sprintf("model_data_%s", req.Version))
-	}
-
-	version, err := s.registry.RegisterVersion(
-		modelID,
-		req.Version,
-		req.Description,
-		req.CreatedBy,
-		req.RunID,
-		req.ParentVersion,
-		artifactData,
-		req.Metrics,
-		req.Params,
-	)
-
-	if err != nil {
-		http.Error(w, err.Error(), 500)
+		defer file.Close()
+		artifactData, err = io.ReadAll(io.LimitReader(file,maxRegistryRequestBytes+1))
+		if err != nil || int64(len(artifactData)) > maxRegistryRequestBytes {
+			http.Error(w, "artifact exceeds upload limit", http.StatusRequestEntityTooLarge)
+			return
+		}
+		req.Version = r.FormValue("version")
+		req.Description = r.FormValue("description")
+		req.CreatedBy = r.FormValue("created_by")
+		req.RunID = r.FormValue("run_id")
+		req.ParentVersion = r.FormValue("parent_version")
+	} else if strings.Contains(r.Header.Get("Content-Type"), "application/json") {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid JSON request: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		// JSON-only metadata requests do not contain an artifact.
+		artifactData = []byte{}
+	} else {
+		http.Error(w, "use multipart/form-data or application/json", http.StatusUnsupportedMediaType)
 		return
 	}
-
+	if req.Version == "" {
+		http.Error(w, "version is required", http.StatusBadRequest)
+		return
+	}
+	version, err := s.registry.RegisterVersion(modelID,req.Version,req.Description,req.CreatedBy,req.RunID,req.ParentVersion,artifactData,req.Metrics,req.Params)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	json.NewEncoder(w).Encode(version)
 }
-
 func (s *APIServer) getVersion(w http.ResponseWriter, r *http.Request, modelID, versionID string) {
 	version, err := s.registry.GetVersion(modelID, versionID)
 	if err != nil {
