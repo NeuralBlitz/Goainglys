@@ -27,7 +27,10 @@ func (m *ConversationMemory) Add(msg core.Message) {
 
 	m.messages = append(m.messages, msg)
 	if len(m.messages) > m.maxSize && m.maxSize > 0 {
-		m.messages = m.messages[len(m.messages)-m.maxSize:]
+		drop := len(m.messages)-m.maxSize
+		copy(m.messages, m.messages[drop:])
+		clear(m.messages[m.maxSize:])
+		m.messages = m.messages[:m.maxSize]
 	}
 }
 
