@@ -274,42 +274,48 @@ func MulScalar(a *Tensor, scalar float32) *Tensor {
 }
 
 func Softmax(a *Tensor, dim int) *Tensor {
+	return axisSoftmax(a, dim, false)
+}
+
+func LogSoftmax(a *Tensor, dim int) *Tensor {
+	return axisSoftmax(a, dim, true)
+}
+
+func axisSoftmax(a *Tensor, dim int, logarithmic bool) *Tensor {
 	if dim < 0 || dim >= len(a.Shape) {
 		panic("dim out of range")
 	}
 	out := NewTensor(a.Shape...)
+	if len(a.Data) == 0 {
+		return out
+	}
 	stride := 1
-	for i := dim + 1; i < len(a.Shape); i++ {
-		stride *= a.Shape[i]
+	for _, size := range a.Shape[dim+1:] {
+		stride *= size
 	}
-	outerDim := 1
-	for i := 0; i < dim; i++ {
-		outerDim *= a.Shape[i]
-	}
-	for o := 0; o < outerDim; o++ {
-		offset := o * a.Shape[dim] * stride
-		maxVal := float32(-math.MaxFloat32)
-		for i := 0; i < a.Shape[dim]; i++ {
-			if a.Data[offset+i*stride] > maxVal {
-				maxVal = a.Data[offset+i*stride]
+	width := a.Shape[dim]
+	for base := 0; base < len(a.Data); base += width * stride {
+		for lane := 0; lane < stride; lane++ {
+			maximum := float64(a.Data[base+lane])
+			for k := 1; k < width; k++ {
+				maximum = math.Max(maximum, float64(a.Data[base+lane+k*stride]))
 			}
-		}
-		sum := float32(0)
-		for i := 0; i < a.Shape[dim]; i++ {
-			exp := float32(math.Exp(float64(a.Data[offset+i*stride] - maxVal)))
-			out.Data[offset+i*stride] = exp
-			sum += exp
-		}
-		for i := 0; i < a.Shape[dim]; i++ {
-			out.Data[offset+i*stride] /= sum
+			sum := 0.0
+			for k := 0; k < width; k++ {
+				sum += math.Exp(float64(a.Data[base+lane+k*stride]) - maximum)
+			}
+			for k := 0; k < width; k++ {
+				i := base + lane + k*stride
+				shifted := float64(a.Data[i]) - maximum
+				if logarithmic {
+					out.Data[i] = float32(shifted - math.Log(sum))
+				} else {
+					out.Data[i] = float32(math.Exp(shifted) / sum)
+				}
+			}
 		}
 	}
 	return out
-}
-
-func LogSoftmax(a *Tensor, dim int) *Tensor {
-	sm := Softmax(a, dim)
-	return Log(sm)
 }
 
 func Gelu(x *Tensor) *Tensor {
