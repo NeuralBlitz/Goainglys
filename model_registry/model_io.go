@@ -30,7 +30,8 @@ func SaveModel(filename string, weights map[string][]float32, params map[string]
 	defer f.Close()
 
 	encoder := gob.NewEncoder(f)
-	return encoder.Encode(model)
+	if err := encoder.Encode(model); err != nil { return err }
+	return f.Close()
 }
 
 func LoadModel(filename string) (*SerializedModel, error) {
