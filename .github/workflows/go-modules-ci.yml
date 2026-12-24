@@ -37,6 +37,9 @@ jobs:
           - "model_registry"
           - "marketplace"
           - "self_improving_agents"
+          - "agents/framework"
+          - "Advanced-Research"
+          - "opencode-lrs-agents-nbx"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
